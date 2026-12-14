@@ -129,7 +129,10 @@ try {
 
   & $aapt2 dump badging $signedStageApk | Select-Object -First 8
 
-  $finalApk = Join-Path $outDir "大大布与小小二-v1.0.0.apk"
+  $manifestXml = Get-Content (Join-Path $appDir "AndroidManifest.xml") -Raw
+  $verMatch = [regex]::Match($manifestXml, 'android:versionName="([^"]+)"')
+  $verName = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { "1.0.0" }
+  $finalApk = Join-Path $outDir "大大布与小小二-v$verName.apk"
   Copy-Item -Path $signedStageApk -Destination $finalApk -Force
   $sizeKB = [Math]::Round((Get-Item $finalApk).Length / 1024, 1)
   Write-Host ""

@@ -1,6 +1,6 @@
 'use strict';
 
-var CACHE_NAME = 'our-story-shell-v1';
+var CACHE_NAME = 'our-story-shell-v2';
 var SHELL_ASSETS = [
   './',
   './index.html',
