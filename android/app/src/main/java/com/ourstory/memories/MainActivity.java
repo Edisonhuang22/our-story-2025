@@ -44,8 +44,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        configureStatusBar();
-
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFFE8E3F8);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -82,6 +80,7 @@ public class MainActivity extends Activity {
         ));
 
         setContentView(root);
+        configureStatusBar();
         configureWebView();
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -125,6 +124,7 @@ public class MainActivity extends Activity {
     private void configureStatusBar() {
         getWindow().setStatusBarColor(0xFFE8E3F8);
         getWindow().setNavigationBarColor(0xFFE8E3F8);
+        View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = getWindow().getInsetsController();
             if (controller != null) {
@@ -133,7 +133,6 @@ public class MainActivity extends Activity {
                 controller.setSystemBarsAppearance(mask, mask);
             }
         } else {
-            View decor = getWindow().getDecorView();
             decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         }
     }

@@ -94,7 +94,8 @@ try {
   & $d8 --release --min-api 26 --lib $androidJar --output $dexDir @classFiles
   if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
-  # 5. Pack classes.dex into APK
+  # 5. Pack classes.dex into APK (uncompressed so ART can mmap directly)
+  Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $zip = [System.IO.Compression.ZipFile]::Open($unalignedApk, [System.IO.Compression.ZipArchiveMode]::Update)
   try {
@@ -102,7 +103,7 @@ try {
     foreach ($dex in $dexFiles) {
       $existing = $zip.GetEntry($dex.Name)
       if ($existing) { $existing.Delete() }
-      [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $dex.FullName, $dex.Name, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+      [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $dex.FullName, $dex.Name, [System.IO.Compression.CompressionLevel]::NoCompression) | Out-Null
     }
   } finally {
     $zip.Dispose()
