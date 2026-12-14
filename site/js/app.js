@@ -712,10 +712,22 @@ function renderOrbit(stories) {
 var openMemory = function () {};
 var modalInitialized = false;
 var modalStories = [];
+var activeFolder = null;
 
 function initMemoryModal(_stories) {
   if (_stories) stories = _stories;
-  if (modalInitialized) return;
+  if (modalInitialized) {
+    var activeModal = document.getElementById('memory-modal');
+    if (activeFolder && activeModal && !activeModal.hidden) {
+      var newIndex = stories.findIndex(function (s) { return s.event.folder === activeFolder; });
+      if (newIndex >= 0) {
+        openMemory(newIndex, 0, null);
+      } else if (window.closeMemoryModal) {
+        window.closeMemoryModal();
+      }
+    }
+    return;
+  }
   modalInitialized = true;
 
   var modal = document.getElementById('memory-modal');
@@ -965,8 +977,9 @@ function initMemoryModal(_stories) {
       return;
     }
     currentStory = storyIndex;
-    returnFocus = source;
+    if (source) returnFocus = source;
     var story = stories[storyIndex];
+    activeFolder = story ? story.event.folder : null;
     if (window.storyGalleryEditor) window.storyGalleryEditor.openStory(story);
     date.textContent = story.event.date;
     title.textContent = story.event.title;
@@ -989,6 +1002,7 @@ function initMemoryModal(_stories) {
   };
 
   function closeModal() {
+    activeFolder = null;
     if (modal.hidden) return;
     modal.classList.remove('is-open');
     document.body.classList.remove('modal-open');

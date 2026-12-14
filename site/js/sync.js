@@ -166,6 +166,39 @@
   dialog.querySelector('.sync-close').addEventListener('click', function () { dialog.close(); });
   dialog.addEventListener('click', function (event) { if (event.target === dialog) dialog.close(); });
 
+  function formatAuthError(error) {
+    if (!error) return '登录遇到一点问题，请稍后再试。';
+    var msg = String(error.message || '');
+    var lower = msg.toLowerCase();
+    var statusCode = Number(error.status || 0);
+    if (
+      error.name === 'AuthRetryableFetchError' ||
+      statusCode >= 500 ||
+      lower.indexOf('failed to fetch') !== -1 ||
+      lower.indexOf('networkerror') !== -1 ||
+      lower.indexOf('load failed') !== -1 ||
+      lower.indexOf('fetch') !== -1 && lower.indexOf('error') !== -1
+    ) {
+      return '同步服务暂时连不上（可能已休眠或网络异常），请稍后再试。';
+    }
+    if (lower.indexOf('invalid login credentials') !== -1) {
+      return '邮箱或密码不对，请检查后再试。';
+    }
+    if (lower.indexOf('email not confirmed') !== -1) {
+      return '邮箱还没有完成确认，请先去邮箱点开确认链接。';
+    }
+    if (lower.indexOf('user already registered') !== -1) {
+      return '这个邮箱已经注册过了，直接点“登录”就行。';
+    }
+    if (lower.indexOf('password should be at least') !== -1) {
+      return '密码长度至少需要 8 位。';
+    }
+    if (statusCode === 429 || lower.indexOf('rate limit') !== -1 || lower.indexOf('too many') !== -1) {
+      return '操作太频繁了，请稍等一会再试。';
+    }
+    return msg || '登录遇到一点问题，请稍后再试。';
+  }
+
   async function authenticate(isSignUp) {
     var address = email.value.trim().toLowerCase();
     if (!address) {
@@ -174,10 +207,16 @@
       return;
     }
     status.textContent = isSignUp ? '正在创建账号…' : '正在登录…';
-    var result = isSignUp
-      ? await client.auth.signUp({ email: address, password: password.value, options: { emailRedirectTo: location.origin + location.pathname } })
-      : await client.auth.signInWithPassword({ email: address, password: password.value });
-    if (result.error) { status.textContent = result.error.message; return; }
+    var result;
+    try {
+      result = isSignUp
+        ? await client.auth.signUp({ email: address, password: password.value, options: { emailRedirectTo: location.origin + location.pathname } })
+        : await client.auth.signInWithPassword({ email: address, password: password.value });
+    } catch (error) {
+      status.textContent = formatAuthError(error);
+      return;
+    }
+    if (result.error) { status.textContent = formatAuthError(result.error); return; }
     if (isSignUp && !result.data.session) {
       status.textContent = '确认邮件已发出，请到邮箱点开链接后再回来登录。';
       return;
@@ -202,10 +241,16 @@
       return;
     }
     status.textContent = '正在发送重置邮件…';
-    var result = await client.auth.resetPasswordForEmail(address, {
-      redirectTo: location.origin + location.pathname
-    });
-    if (result.error) { status.textContent = result.error.message; return; }
+    var result;
+    try {
+      result = await client.auth.resetPasswordForEmail(address, {
+        redirectTo: location.origin + location.pathname
+      });
+    } catch (error) {
+      status.textContent = formatAuthError(error);
+      return;
+    }
+    if (result.error) { status.textContent = formatAuthError(result.error); return; }
     status.textContent = '重置邮件已发出。去邮箱点开链接就能设置新密码（垃圾箱也翻一下）。';
   }
   dialog.querySelector('#sync-forgot').addEventListener('click', requestPasswordReset);
@@ -218,8 +263,14 @@
   resetForm.addEventListener('submit', async function (event) {
     event.preventDefault();
     resetStatus.textContent = '正在保存…';
-    var result = await client.auth.updateUser({ password: newPassword.value });
-    if (result.error) { resetStatus.textContent = result.error.message; return; }
+    var result;
+    try {
+      result = await client.auth.updateUser({ password: newPassword.value });
+    } catch (error) {
+      resetStatus.textContent = formatAuthError(error);
+      return;
+    }
+    if (result.error) { resetStatus.textContent = formatAuthError(result.error); return; }
     newPassword.value = '';
     resetStatus.textContent = '密码已更新。';
     setTimeout(function () { resetDialog.close(); }, 900);

@@ -1,0 +1,29 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # 每 3 天 UTC 04:00（北京时间 12:00）触发一次，防止免费版 7 天无活动自动休眠
+    - cron: '0 4 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Auth & REST API
+        run: |
+          SUPABASE_URL="https://ewqxttklaaqxybldaklc.supabase.co"
+          SUPABASE_KEY="sb_publishable_HzCozccJE_h16H9Mhepibw_yC1Q6TIY"
+
+          AUTH_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: $SUPABASE_KEY" \
+            "$SUPABASE_URL/auth/v1/health")
+          echo "Auth health HTTP status: $AUTH_STATUS"
+          [ "$AUTH_STATUS" = "200" ]
+
+          REST_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -H "apikey: $SUPABASE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_KEY" \
+            "$SUPABASE_URL/rest/v1/")
+          echo "REST API HTTP status: $REST_STATUS"
+          [ "$REST_STATUS" = "200" ]

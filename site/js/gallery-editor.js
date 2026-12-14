@@ -131,8 +131,17 @@ window.initGalleryEditor = function (stories, gallery) {
       busy = true;
       button.disabled = true;
       status.textContent = '正在恢复…';
-      try { await callback(); await refreshAfterChange(); }
-      catch (error) { fail(error); button.disabled = false; busy = false; }
+      try {
+        await callback();
+        await refreshAfterChange();
+        busy = false;
+        button.disabled = false;
+        status.textContent = '恢复成功';
+      } catch (error) {
+        fail(error);
+        button.disabled = false;
+        busy = false;
+      }
     });
     return button;
   }
@@ -234,6 +243,10 @@ window.initGalleryEditor = function (stories, gallery) {
     if (!sync.getRole()) { sync.openAuth(); return; }
     if (story && !canEditStory(story)) return;
     editingStory = story || null;
+    busy = false;
+    submitButton.disabled = false;
+    closeButton.disabled = false;
+    filesInput.disabled = false;
     form.reset();
     clearQueuedPhotos();
     status.textContent = '';
@@ -331,7 +344,16 @@ window.initGalleryEditor = function (stories, gallery) {
         }
         uploaded++;
       }
+      status.textContent = '保存成功，正在刷新…';
       await refreshAfterChange();
+      busy = false;
+      submitButton.disabled = false;
+      closeButton.disabled = false;
+      filesInput.disabled = false;
+      form.reset();
+      clearQueuedPhotos();
+      status.textContent = '';
+      if (dialog.open) dialog.close();
     } catch (error) {
       if (!editingStory && uploaded === 0) {
         try { await sync.deleteGalleryEntry(folder); } catch (cleanupError) {}
@@ -357,6 +379,8 @@ window.initGalleryEditor = function (stories, gallery) {
       if (photo.staticSrc) await sync.setStaticGalleryPhotoHidden(story.event.folder, photo.staticSrc, true);
       else await sync.deleteGalleryPhoto({ id: photo.uploadId, storage_path: photo.storagePath, thumb_path: photo.thumbPath });
       await refreshAfterChange();
+      busy = false;
+      removePhotoButton.disabled = false;
     } catch (error) {
       alert('照片移除失败：' + (error.message || String(error)));
       busy = false;
@@ -377,7 +401,11 @@ window.initGalleryEditor = function (stories, gallery) {
         author: activeStory.event.author || '大大布',
         hidden: true
       });
+      if (dialog.open) dialog.close();
+      if (window.closeMemoryModal) window.closeMemoryModal();
       await refreshAfterChange();
+      busy = false;
+      removeMemoryButton.disabled = false;
     } catch (error) {
       alert('回忆移除失败：' + (error.message || String(error)));
       busy = false;
@@ -396,10 +424,14 @@ window.initGalleryEditor = function (stories, gallery) {
       status.textContent = '正在彻底删除回忆…';
       try {
         await sync.purgeGalleryMemory(story.event.folder);
-        // 回忆已经没了，先把详情弹窗关掉再刷新，否则弹窗里还挂着已删除的数据
-        var memoryModal = document.getElementById('memory-modal');
-        if (memoryModal && memoryModal.open) memoryModal.close();
+        // 回忆已经没了，先把详情弹窗和编辑弹窗关掉再刷新，避免界面挂着已删除的数据
+        if (window.closeMemoryModal) window.closeMemoryModal();
+        if (dialog.open) dialog.close();
         await refreshAfterChange();
+        busy = false;
+        purgeMemoryButton.disabled = false;
+        removeMemoryButton.disabled = false;
+        status.textContent = '';
       } catch (error) {
         alert('彻底删除失败：' + (error.message || String(error)));
         busy = false;
