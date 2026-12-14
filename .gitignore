@@ -2,4 +2,8 @@
 work/
 photos/
 outputs/
+android/build/
+*.keystore
+*.jks
+
 

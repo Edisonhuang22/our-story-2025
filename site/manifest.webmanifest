@@ -1,0 +1,32 @@
+{
+  "id": "/our-story-2025/",
+  "name": "大大布将军与小小二下士",
+  "short_name": "大大布与小小二",
+  "description": "大大布与小小二的共同回忆相册与信箱",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f2fb",
+  "theme_color": "#e8e3f8",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "img/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "img/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "img/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
