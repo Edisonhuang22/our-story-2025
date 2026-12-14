@@ -697,6 +697,11 @@ body.loaded .hero-portrait { animation: fadeOpacity 0.7s ease 0.1s both; }
 .gallery-editor-preview strong { display: block; margin-top: 4px; color: #a24559; font-size: .7rem; }
 .gallery-editor-preview button { position: absolute; top: 3px; right: 3px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; color: #522b35; background: #fff; box-shadow: 0 1px 5px #33264840; cursor: pointer; font-family: inherit; font-size: 20px; line-height: 1; }
 .gallery-editor-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.gallery-draft-btn { border: 1px solid var(--border); background: #fff; color: var(--accent-deep); box-shadow: none; }
+.gallery-draft-btn:hover { background: #f8f3ff; }
+.gallery-local-drafts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; padding: 12px; border: 1px dashed #d6c8eb; border-radius: 14px; background: #faf6ff; }
+.gallery-local-drafts[hidden] { display: none; }
+.gallery-local-drafts p { flex-basis: 100%; color: var(--accent-deep); font-size: .78rem; font-weight: 500; }
 #gallery-editor-status { color: var(--accent-deep); font-size: .76rem; line-height: 1.5; }
 .gallery-hidden-photos, .gallery-hidden-entries { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
 .gallery-hidden-entries { margin-top: 22px; }

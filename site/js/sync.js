@@ -49,6 +49,7 @@
       downloadLetterPhoto: unreachable,
       onMailboxChange: function () {},
       compressImage: function (file) { return Promise.resolve(file); },
+      formatError: function (error) { return (error && error.message) || message; },
       notify: notify
     };
     if (document.readyState === 'loading') {
@@ -166,19 +167,50 @@
   dialog.querySelector('.sync-close').addEventListener('click', function () { dialog.close(); });
   dialog.addEventListener('click', function (event) { if (event.target === dialog) dialog.close(); });
 
-  function formatAuthError(error) {
-    if (!error) return '登录遇到一点问题，请稍后再试。';
+  function isNetworkFetchError(error) {
+    if (!error) return false;
     var msg = String(error.message || '');
     var lower = msg.toLowerCase();
-    var statusCode = Number(error.status || 0);
-    if (
+    var statusCode = Number(error.status || error.statusCode || 0);
+    return (
       error.name === 'AuthRetryableFetchError' ||
       statusCode >= 500 ||
       lower.indexOf('failed to fetch') !== -1 ||
       lower.indexOf('networkerror') !== -1 ||
       lower.indexOf('load failed') !== -1 ||
-      lower.indexOf('fetch') !== -1 && lower.indexOf('error') !== -1
-    ) {
+      (lower.indexOf('fetch') !== -1 && lower.indexOf('error') !== -1)
+    );
+  }
+
+  function formatSyncError(error) {
+    if (!error) return '操作失败，请稍后重试。';
+    if (isNetworkFetchError(error)) {
+      return '网络连接中断或服务暂时不可用（可能代理/VPN 断开了或网络波动），请检查网络后重试。';
+    }
+    return error.message || String(error);
+  }
+
+  async function retryOnNetworkError(task, maxRetries) {
+    var retries = typeof maxRetries === 'number' ? maxRetries : 2;
+    var lastError;
+    for (var attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await task();
+      } catch (error) {
+        lastError = error;
+        if (!isNetworkFetchError(error) || attempt === retries) throw error;
+        await new Promise(function (resolve) { setTimeout(resolve, attempt === 0 ? 600 : 1500); });
+      }
+    }
+    throw lastError;
+  }
+
+  function formatAuthError(error) {
+    if (!error) return '登录遇到一点问题，请稍后再试。';
+    var msg = String(error.message || '');
+    var lower = msg.toLowerCase();
+    var statusCode = Number(error.status || 0);
+    if (isNetworkFetchError(error)) {
       return '同步服务暂时连不上（可能已休眠或网络异常），请稍后再试。';
     }
     if (lower.indexOf('invalid login credentials') !== -1) {
@@ -484,8 +516,10 @@
 
   async function saveGalleryEntry(entry) {
     if (!currentRole) throw new Error('请先登录');
-    var result = await client.from('story_gallery_entries').upsert(entry, { onConflict: 'folder' });
-    if (result.error) throw result.error;
+    await retryOnNetworkError(async function () {
+      var result = await client.from('story_gallery_entries').upsert(entry, { onConflict: 'folder' });
+      if (result.error) throw result.error;
+    });
   }
 
   async function deleteGalleryEntry(folder) {
@@ -500,49 +534,51 @@
       throw new Error('照片格式不符合要求，仅支持 JPG、PNG 或 WebP');
     }
 
-    var photoId = crypto.randomUUID();
-    var mainPath = currentUser.id + '/' + photoId + '.webp';
-    var thumbPath = currentUser.id + '/' + photoId + '_thumb.webp';
-
-    // 智能高质量瘦身压缩：
+    // 智能高质量瘦身压缩（只需压缩一次，重试上传时不重复消耗性能）：
     // - 高清全屏大图 (最长边 1920px, 82% WebP, 视觉无损, 约 150~220KB)
     // - 极速微缩略图 (最长边 480px, 78% WebP, 手机 Retina 屏幕超清锐利, 约 20~30KB)
     var mainBlob = await compressImage(file, 1920, 0.82);
     var thumbBlob = await compressImage(file, 480, 0.78);
 
-    var uploadMain = await client.storage.from('story-gallery').upload(mainPath, mainBlob, { contentType: 'image/webp', upsert: false });
-    if (uploadMain.error) throw uploadMain.error;
+    return retryOnNetworkError(async function () {
+      var photoId = crypto.randomUUID();
+      var mainPath = currentUser.id + '/' + photoId + '.webp';
+      var thumbPath = currentUser.id + '/' + photoId + '_thumb.webp';
 
-    var uploadThumb = await client.storage.from('story-gallery').upload(thumbPath, thumbBlob, { contentType: 'image/webp', upsert: false });
-    if (uploadThumb.error) {
-      await client.storage.from('story-gallery').remove([mainPath]);
-      throw uploadThumb.error;
-    }
+      var uploadMain = await client.storage.from('story-gallery').upload(mainPath, mainBlob, { contentType: 'image/webp', upsert: false });
+      if (uploadMain.error) throw uploadMain.error;
 
-    // 预热两张签名的本地缓存
-    try {
-      var signRes = await client.storage.from('story-gallery').createSignedUrls([mainPath, thumbPath], 60 * 60 * 24);
-      if (signRes && signRes.data) {
-        var now = Date.now();
-        signRes.data.forEach(function (item) {
-          if (item.signedUrl) signedUrls.set(item.path, { url: item.signedUrl, expiresAt: now + 23 * 3600 * 1000 });
-        });
-        saveCachedSignedUrls();
+      var uploadThumb = await client.storage.from('story-gallery').upload(thumbPath, thumbBlob, { contentType: 'image/webp', upsert: false });
+      if (uploadThumb.error) {
+        try { await client.storage.from('story-gallery').remove([mainPath]); } catch (e) {}
+        throw uploadThumb.error;
       }
-    } catch (signError) {}
 
-    var row = await client.from('story_gallery_photos').insert({
-      folder: folder,
-      storage_path: mainPath,
-      thumb_path: thumbPath,
-      hidden: false
-    }).select('id,folder,storage_path,thumb_path').single();
+      // 预热两张签名的本地缓存
+      try {
+        var signRes = await client.storage.from('story-gallery').createSignedUrls([mainPath, thumbPath], 60 * 60 * 24);
+        if (signRes && signRes.data) {
+          var now = Date.now();
+          signRes.data.forEach(function (item) {
+            if (item.signedUrl) signedUrls.set(item.path, { url: item.signedUrl, expiresAt: now + 23 * 3600 * 1000 });
+          });
+          saveCachedSignedUrls();
+        }
+      } catch (signError) {}
 
-    if (row.error) {
-      await client.storage.from('story-gallery').remove([mainPath, thumbPath]);
-      throw row.error;
-    }
-    return row.data;
+      var row = await client.from('story_gallery_photos').insert({
+        folder: folder,
+        storage_path: mainPath,
+        thumb_path: thumbPath,
+        hidden: false
+      }).select('id,folder,storage_path,thumb_path').single();
+
+      if (row.error) {
+        try { await client.storage.from('story-gallery').remove([mainPath, thumbPath]); } catch (e) {}
+        throw row.error;
+      }
+      return row.data;
+    });
   }
 
   // 专用于迁移已有 88 张 WebP 历史照片与缩略图的快速直传通道
@@ -757,6 +793,7 @@
     removeLetterPhoto: removeLetterPhoto,
     downloadLetterPhoto: downloadLetterPhoto,
     compressImage: compressImage,
+    formatError: formatSyncError,
     onMailboxChange: onMailboxChange,
     onAuthChange: function (listener) { listeners.push(listener); listener(currentUser, currentRole); }
   };

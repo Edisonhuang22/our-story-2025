@@ -25,6 +25,8 @@ window.initGalleryEditor = function (stories, gallery) {
   var previews = document.getElementById('gallery-editor-previews');
   var status = document.getElementById('gallery-editor-status');
   var submitButton = document.getElementById('gallery-editor-submit');
+  var saveDraftButton = document.getElementById('gallery-editor-save-draft');
+  var localDraftsBox = document.getElementById('gallery-local-drafts');
   var closeButton = document.getElementById('gallery-editor-close');
   var hiddenPhotos = document.getElementById('gallery-hidden-photos');
   var hiddenEntries = document.getElementById('gallery-hidden-entries');
@@ -36,9 +38,160 @@ window.initGalleryEditor = function (stories, gallery) {
   var activeStory = null;
   var activePhoto = null;
   var editingStory = null;
+  var activeDraftId = null;
+  var partiallyCreatedFolder = null;
   var originalBody = '';
   var queuedPhotos = [];
   var busy = false;
+
+  // ---------- 本地草稿存储（IndexedDB 存文字+照片，不可用时降级到 localStorage 仅存文字） ----------
+  var DRAFT_DB_NAME = 'story-gallery-drafts';
+  var DRAFT_STORE = 'drafts';
+  var DRAFT_FALLBACK_KEY = 'story-gallery-drafts-text-v1';
+  var draftDbPromise = null;
+
+  function openDraftDb() {
+    if (!window.indexedDB) return Promise.reject(new Error('no indexedDB'));
+    if (!draftDbPromise) {
+      draftDbPromise = new Promise(function (resolve, reject) {
+        try {
+          var req = indexedDB.open(DRAFT_DB_NAME, 1);
+          req.onupgradeneeded = function () {
+            var db = req.result;
+            if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+              db.createObjectStore(DRAFT_STORE, { keyPath: 'id' });
+            }
+          };
+          req.onsuccess = function () { resolve(req.result); };
+          req.onerror = function () { draftDbPromise = null; reject(req.error || new Error('indexedDB open failed')); };
+        } catch (err) {
+          draftDbPromise = null;
+          reject(err);
+        }
+      });
+    }
+    return draftDbPromise;
+  }
+
+  function readFallbackDrafts() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(DRAFT_FALLBACK_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) { return []; }
+  }
+  function writeFallbackDrafts(list) {
+    try { localStorage.setItem(DRAFT_FALLBACK_KEY, JSON.stringify(list)); return true; }
+    catch (e) { return false; }
+  }
+
+  async function listLocalDrafts() {
+    var fallback = readFallbackDrafts();
+    try {
+      var db = await openDraftDb();
+      var rows = await new Promise(function (resolve, reject) {
+        var tx = db.transaction(DRAFT_STORE, 'readonly');
+        var req = tx.objectStore(DRAFT_STORE).getAll();
+        req.onsuccess = function () { resolve(req.result || []); };
+        req.onerror = function () { reject(req.error); };
+      });
+      var byId = {};
+      fallback.forEach(function (d) { if (d && d.id) byId[d.id] = d; });
+      rows.forEach(function (d) { if (d && d.id) byId[d.id] = d; });
+      return Object.keys(byId).map(function (k) { return byId[k]; })
+        .sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+    } catch (e) {
+      return fallback.sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+    }
+  }
+
+  async function putLocalDraft(draft) {
+    try {
+      var db = await openDraftDb();
+      await new Promise(function (resolve, reject) {
+        var tx = db.transaction(DRAFT_STORE, 'readwrite');
+        tx.objectStore(DRAFT_STORE).put(draft);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { reject(tx.error || new Error('indexedDB put failed')); };
+      });
+      // 如果之前在降级存储里有过同 id 草稿，清掉避免旧数据干扰
+      var fb = readFallbackDrafts().filter(function (d) { return d && d.id !== draft.id; });
+      if (fb.length !== readFallbackDrafts().length) writeFallbackDrafts(fb);
+      return { photosSaved: true };
+    } catch (e) {
+      var textOnly = {
+        id: draft.id,
+        editingFolder: draft.editingFolder || null,
+        date: draft.date || '',
+        title: draft.title || '',
+        body: draft.body || '',
+        photos: [],
+        updatedAt: draft.updatedAt || Date.now()
+      };
+      var list = readFallbackDrafts().filter(function (d) { return d && d.id !== draft.id; });
+      list.unshift(textOnly);
+      if (!writeFallbackDrafts(list)) throw new Error('浏览器存储空间不足，无法暂存到本地');
+      return { photosSaved: false };
+    }
+  }
+
+  async function deleteLocalDraft(id) {
+    if (!id) return;
+    var fb = readFallbackDrafts();
+    var nextFb = fb.filter(function (d) { return d && d.id !== id; });
+    if (nextFb.length !== fb.length) writeFallbackDrafts(nextFb);
+    try {
+      var db = await openDraftDb();
+      await new Promise(function (resolve, reject) {
+        var tx = db.transaction(DRAFT_STORE, 'readwrite');
+        tx.objectStore(DRAFT_STORE).delete(id);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    } catch (e) {}
+  }
+
+  async function cloneFileToBlob(file) {
+    if (typeof file.arrayBuffer === 'function') {
+      var buffer = await file.arrayBuffer();
+      return new Blob([buffer], { type: file.type || 'image/jpeg' });
+    }
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(new Blob([reader.result], { type: file.type || 'image/jpeg' })); };
+      reader.onerror = function () { reject(reader.error || new Error('read photo failed')); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function fileFromStoredPhoto(photo) {
+    var blob = photo.blob;
+    var name = photo.name || 'photo.jpg';
+    var type = photo.type || (blob && blob.type) || 'image/jpeg';
+    if (typeof File === 'function') {
+      try { return new File([blob], name, { type: type }); } catch (e) {}
+    }
+    blob.name = name;
+    return blob;
+  }
+
+  function currentDraftId() {
+    var targetFolder = editingStory ? editingStory.event.folder : partiallyCreatedFolder;
+    if (targetFolder) return 'edit:' + targetFolder;
+    return 'new:' + (dateInput.value || 'undated');
+  }
+
+  async function refreshAddButtonBadge() {
+    var drafts = await listLocalDrafts();
+    addButton.textContent = drafts.length ? '添加回忆 ＋（' + drafts.length + ' 个草稿）' : '添加回忆 ＋';
+  }
+
+  function setBusyState(isBusy) {
+    busy = isBusy;
+    submitButton.disabled = isBusy;
+    if (saveDraftButton) saveDraftButton.disabled = isBusy;
+    closeButton.disabled = isBusy;
+    filesInput.disabled = isBusy;
+  }
 
   function folderFromDate(value) {
     var parts = value.split('-');
@@ -48,8 +201,13 @@ window.initGalleryEditor = function (stories, gallery) {
     var parts = folder.split('.');
     return parts[0] + '-' + parts[1].padStart(2, '0') + '-' + parts[2].padStart(2, '0');
   }
+  function errorText(error) {
+    return typeof sync.formatError === 'function'
+      ? sync.formatError(error)
+      : ((error && error.message) || String(error));
+  }
   function fail(error) {
-    status.textContent = '保存失败：' + (error.message || String(error));
+    status.textContent = '保存失败：' + errorText(error);
   }
   function canEditStory(story) {
     return story && Boolean(sync.getRole());
@@ -239,14 +397,123 @@ window.initGalleryEditor = function (stories, gallery) {
       hiddenEntries.appendChild(item);
     });
   }
+
+  function applyDraftToEditor(draft) {
+    if (draft.editingFolder && (!editingStory || editingStory.event.folder !== draft.editingFolder)) {
+      var matchedStory = liveStories.find(function (s) { return s.event.folder === draft.editingFolder; });
+      if (!matchedStory) {
+        var matchedEntry = liveGallery.entries.find(function (e) { return e.folder === draft.editingFolder; });
+        if (matchedEntry) {
+          matchedStory = {
+            event: {
+              folder: matchedEntry.folder,
+              title: matchedEntry.title,
+              text: matchedEntry.body,
+              author: matchedEntry.author,
+              memoryDate: matchedEntry.memory_date
+            },
+            photos: []
+          };
+        }
+      }
+      if (matchedStory) {
+        editingStory = matchedStory;
+        originalBody = matchedStory.event.text || '';
+        title.textContent = '编辑回忆';
+        fileHint.textContent = '可一次选择多张，上传前会自动压缩；支持 JPG、PNG、WebP，单张最大 10 MB。';
+        hiddenEntries.hidden = true;
+        hiddenPhotos.hidden = false;
+        showHiddenPhotos(matchedStory.event.folder);
+      }
+    }
+    activeDraftId = draft.id;
+    partiallyCreatedFolder = null;
+    if (draft.date) dateInput.value = draft.date;
+    nameInput.value = draft.title || '';
+    bodyInput.value = draft.body || '';
+    clearQueuedPhotos();
+    var restoredPhotos = Array.isArray(draft.photos) ? draft.photos : [];
+    restoredPhotos.forEach(function (photo) {
+      if (!photo || !photo.blob) return;
+      var file = fileFromStoredPhoto(photo);
+      var supported = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+      queuedPhotos.push({
+        file: file,
+        url: supported ? URL.createObjectURL(file) : '',
+        reason: !supported ? '格式不支持' : file.size > 10485760 ? '超过 10 MB' : ''
+      });
+    });
+    renderQueuedPhotos();
+    status.textContent = restoredPhotos.length
+      ? '已恢复本地草稿（含 ' + restoredPhotos.length + ' 张照片），可直接点“保存并同步”。'
+      : '已恢复本地草稿，可直接点“保存并同步”。';
+  }
+
+  async function renderLocalDrafts() {
+    if (!localDraftsBox) return;
+    var drafts = await listLocalDrafts();
+    var visible = editingStory
+      ? drafts.filter(function (d) { return d.editingFolder === editingStory.event.folder; })
+      : drafts;
+    localDraftsBox.replaceChildren();
+    localDraftsBox.hidden = !visible.length;
+    if (!visible.length) return;
+    var heading = document.createElement('p');
+    heading.textContent = editingStory ? '这条回忆有暂存在本地的草稿' : '本地暂存的草稿（仅保存在当前浏览器）';
+    localDraftsBox.appendChild(heading);
+    visible.forEach(function (draft) {
+      var item = document.createElement('div');
+      item.className = 'gallery-hidden-item';
+
+      var photoCount = Array.isArray(draft.photos) ? draft.photos.length : 0;
+      var info = document.createElement('span');
+      info.className = 'gallery-hidden-info';
+      var label = (draft.date || '未设日期') + ' · ' + (draft.title || '未命名草稿');
+      if (photoCount) label += '（' + photoCount + ' 张照片）';
+      if (draft.editingFolder && !editingStory) label += ' · 编辑中';
+      info.textContent = label;
+      info.title = label;
+      item.appendChild(info);
+
+      var actions = document.createElement('div');
+      actions.className = 'gallery-hidden-actions';
+
+      var resumeBtn = document.createElement('button');
+      resumeBtn.className = 'gallery-restore';
+      resumeBtn.type = 'button';
+      resumeBtn.textContent = '继续编辑';
+      resumeBtn.addEventListener('click', function () {
+        if (busy) return;
+        applyDraftToEditor(draft);
+      });
+      actions.appendChild(resumeBtn);
+
+      var delBtn = document.createElement('button');
+      delBtn.className = 'gallery-purge';
+      delBtn.type = 'button';
+      delBtn.textContent = '删除';
+      delBtn.addEventListener('click', async function () {
+        if (busy) return;
+        await deleteLocalDraft(draft.id);
+        if (activeDraftId === draft.id) activeDraftId = null;
+        await renderLocalDrafts();
+        await refreshAddButtonBadge();
+        status.textContent = '已删除本地草稿。';
+      });
+      actions.appendChild(delBtn);
+
+      item.appendChild(actions);
+      localDraftsBox.appendChild(item);
+    });
+  }
+
   function openEditor(story) {
     if (!sync.getRole()) { sync.openAuth(); return; }
     if (story && !canEditStory(story)) return;
     editingStory = story || null;
-    busy = false;
-    submitButton.disabled = false;
-    closeButton.disabled = false;
-    filesInput.disabled = false;
+    activeDraftId = null;
+    partiallyCreatedFolder = null;
+    setBusyState(false);
     form.reset();
     clearQueuedPhotos();
     status.textContent = '';
@@ -278,17 +545,67 @@ window.initGalleryEditor = function (stories, gallery) {
     hiddenPhotos.hidden = !story;
     if (story) showHiddenPhotos(story.event.folder);
     else showHiddenEntries();
+    renderLocalDrafts();
     if (!dialog.open) dialog.showModal();
     nameInput.focus();
   }
 
   addButton.hidden = false;
+  refreshAddButtonBadge();
   addButton.addEventListener('click', function () { openEditor(null); });
   closeButton.addEventListener('click', function () { if (!busy) dialog.close(); });
   dialog.addEventListener('cancel', function (event) { if (busy) event.preventDefault(); });
   dialog.addEventListener('click', function (event) { if (event.target === dialog && !busy) dialog.close(); });
   dialog.addEventListener('close', clearQueuedPhotos);
   sync.onAuthChange(updateButtons);
+
+  if (saveDraftButton) {
+    saveDraftButton.addEventListener('click', async function () {
+      if (busy) return;
+      var validPhotos = queuedPhotos.filter(function (item) { return !item.reason; });
+      var skippedCount = queuedPhotos.length - validPhotos.length;
+      if (!nameInput.value.trim() && !bodyInput.value.trim() && !validPhotos.length) {
+        status.textContent = '还没有可暂存的内容。';
+        return;
+      }
+      setBusyState(true);
+      status.textContent = '正在暂存到本地…';
+      try {
+        var storedPhotos = [];
+        for (var i = 0; i < validPhotos.length; i++) {
+          var file = validPhotos[i].file;
+          var blob = await cloneFileToBlob(file);
+          storedPhotos.push({ name: file.name, type: file.type, size: file.size, blob: blob });
+        }
+        var targetFolder = editingStory ? editingStory.event.folder : partiallyCreatedFolder;
+        var draftId = activeDraftId || currentDraftId();
+        var draft = {
+          id: draftId,
+          editingFolder: targetFolder || null,
+          date: dateInput.value,
+          title: nameInput.value.trim(),
+          body: bodyInput.value,
+          photos: storedPhotos,
+          updatedAt: Date.now()
+        };
+        var saved = await putLocalDraft(draft);
+        activeDraftId = draftId;
+        await renderLocalDrafts();
+        await refreshAddButtonBadge();
+        if (!saved.photosSaved && storedPhotos.length) {
+          status.textContent = '已暂存文字到本地（当前浏览器不支持离线缓存照片，照片请稍后重选）。';
+        } else {
+          var photoNote = storedPhotos.length ? '（含 ' + storedPhotos.length + ' 张照片）' : '';
+          var skipNote = skippedCount ? '；已忽略 ' + skippedCount + ' 张无法上传的照片' : '';
+          status.textContent = '已暂存到本地' + photoNote + '，下次打开可继续编辑并同步' + skipNote + '。';
+        }
+      } catch (error) {
+        status.textContent = '本地暂存失败：' + errorText(error);
+      } finally {
+        setBusyState(false);
+      }
+    });
+  }
 
   filesInput.addEventListener('change', function () {
     if (busy) return;
@@ -321,10 +638,7 @@ window.initGalleryEditor = function (stories, gallery) {
     var entry = { folder: folder, memory_date: dateInput.value, title: nameInput.value.trim(), body: bodyInput.value.trim(), hidden: false,
       author: editingStory ? (editingStory.event.author || '大大布') : sync.getRole() };
     if (!entry.title) { status.textContent = '请填写标题。'; return; }
-    busy = true;
-    submitButton.disabled = true;
-    closeButton.disabled = true;
-    filesInput.disabled = true;
+    setBusyState(true);
     var uploaded = 0;
     try {
       status.textContent = '正在保存回忆…';
@@ -344,12 +658,16 @@ window.initGalleryEditor = function (stories, gallery) {
         }
         uploaded++;
       }
+      var draftToClean = activeDraftId;
+      var currentKey = currentDraftId();
+      await deleteLocalDraft(draftToClean);
+      if (currentKey !== draftToClean) await deleteLocalDraft(currentKey);
+      activeDraftId = null;
+      partiallyCreatedFolder = null;
+      await refreshAddButtonBadge();
       status.textContent = '保存成功，正在刷新…';
       await refreshAfterChange();
-      busy = false;
-      submitButton.disabled = false;
-      closeButton.disabled = false;
-      filesInput.disabled = false;
+      setBusyState(false);
       form.reset();
       clearQueuedPhotos();
       status.textContent = '';
@@ -357,13 +675,12 @@ window.initGalleryEditor = function (stories, gallery) {
     } catch (error) {
       if (!editingStory && uploaded === 0) {
         try { await sync.deleteGalleryEntry(folder); } catch (cleanupError) {}
+      } else if (!editingStory && uploaded > 0) {
+        partiallyCreatedFolder = folder;
       }
       fail(error);
-      if (uploaded) status.textContent += '；已有 ' + uploaded + ' 张上传成功，请刷新页面查看。';
-      busy = false;
-      submitButton.disabled = false;
-      closeButton.disabled = false;
-      filesInput.disabled = false;
+      if (uploaded) status.textContent += '；已有 ' + uploaded + ' 张上传成功，其余可点“暂存到本地”或刷新后补传。';
+      setBusyState(false);
     }
   });
 
@@ -382,7 +699,7 @@ window.initGalleryEditor = function (stories, gallery) {
       busy = false;
       removePhotoButton.disabled = false;
     } catch (error) {
-      alert('照片移除失败：' + (error.message || String(error)));
+      alert('照片移除失败：' + errorText(error));
       busy = false;
       removePhotoButton.disabled = false;
     }
@@ -407,7 +724,7 @@ window.initGalleryEditor = function (stories, gallery) {
       busy = false;
       removeMemoryButton.disabled = false;
     } catch (error) {
-      alert('回忆移除失败：' + (error.message || String(error)));
+      alert('回忆移除失败：' + errorText(error));
       busy = false;
       removeMemoryButton.disabled = false;
     }
@@ -433,7 +750,7 @@ window.initGalleryEditor = function (stories, gallery) {
         removeMemoryButton.disabled = false;
         status.textContent = '';
       } catch (error) {
-        alert('彻底删除失败：' + (error.message || String(error)));
+        alert('彻底删除失败：' + errorText(error));
         busy = false;
         purgeMemoryButton.disabled = false;
         removeMemoryButton.disabled = false;
