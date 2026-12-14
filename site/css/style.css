@@ -504,9 +504,11 @@ body.loaded .hero-portrait { animation: fadeOpacity 0.7s ease 0.1s both; }
   box-shadow: inset 0 0 80px rgba(255, 255, 255, 0.8), var(--shadow);
   cursor: grab;
   touch-action: none;
+  contain: layout paint style;
   user-select: none;
   -webkit-user-select: none;
 }
+.memory-orbit.is-hovering-photo { cursor: pointer; }
 .memory-orbit.is-dragging { cursor: grabbing; }
 .memory-orbit:focus-visible {
   outline: 3px solid rgba(120, 105, 182, 0.55);
@@ -514,10 +516,14 @@ body.loaded .hero-portrait { animation: fadeOpacity 0.7s ease 0.1s both; }
 }
 .orbit-stage {
   position: absolute;
-  left: 50%;
-  top: 48%;
-  width: 0;
-  height: 0;
+  inset: 0;
+  pointer-events: none;
+}
+.orbit-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 .orbit-stars,
 .orbit-stars::before {
@@ -557,42 +563,6 @@ body.loaded .hero-portrait { animation: fadeOpacity 0.7s ease 0.1s both; }
 }
 .orbit-focus::before { width: 9px; height: 9px; left: 10%; top: 20%; }
 .orbit-focus::after { width: 6px; height: 6px; right: 8%; bottom: 26%; }
-.orbit-photo {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: clamp(82px, 9.5vw, 132px);
-  aspect-ratio: 4 / 3;
-  padding: 0;
-  overflow: hidden;
-  translate: -50% -50%;
-  border: 3px solid rgba(255, 255, 255, 0.94);
-  border-radius: clamp(14px, 1.7vw, 22px);
-  background-color: color-mix(in srgb, var(--cluster-color) 15%, #f8f6fb);
-  background-size: cover;
-  background-position: center;
-  box-shadow: 0 7px 22px rgba(62, 53, 83, 0.16), 0 0 0 1px color-mix(in srgb, var(--cluster-color) 52%, transparent);
-  cursor: pointer;
-  contain: layout paint style;
-  will-change: transform, opacity;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.orbit-photo::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(145deg, rgba(255,255,255,0.3), transparent 42%);
-  pointer-events: none;
-}
-.orbit-photo.is-nearest {
-  border-color: #fff;
-  box-shadow: 0 10px 34px rgba(62, 53, 83, 0.24), 0 0 0 3px var(--cluster-color);
-}
-.orbit-photo:hover { box-shadow: 0 12px 36px rgba(62, 53, 83, 0.28), 0 0 0 3px var(--cluster-color); }
-.orbit-photo:focus-visible {
-  outline: 4px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 0 7px var(--cluster-color);
-}
 .orbit-caption {
   position: absolute;
   z-index: 1100;
@@ -618,14 +588,6 @@ body.loaded .hero-portrait { animation: fadeOpacity 0.7s ease 0.1s both; }
 /* 触摸设备和低配置设备使用较轻的合成效果 */
 .orbit-reduced-fx .memory-orbit {
   box-shadow: inset 0 0 34px rgba(255, 255, 255, 0.62), 0 10px 28px rgba(82, 68, 122, 0.1);
-}
-.orbit-reduced-fx .orbit-photo {
-  box-shadow: 0 4px 12px rgba(62, 53, 83, 0.13);
-  transition: none;
-  will-change: auto;
-}
-.orbit-reduced-fx .orbit-photo.is-nearest {
-  box-shadow: 0 6px 18px rgba(62, 53, 83, 0.18), 0 0 0 2px var(--cluster-color);
 }
 .orbit-reduced-fx .orbit-caption {
   background: rgba(255, 255, 255, 0.94);
@@ -1011,9 +973,7 @@ body.modal-open { overflow: hidden; }
   .memory-card-date { font-size: 0.62rem; }
   .memory-card-meta { font-size: 0.65rem; }
   .memory-orbit { height: min(67svh, 570px); min-height: 480px; border-radius: 28px; }
-  .orbit-stage { top: 46%; }
   .orbit-focus { top: 46%; width: min(84vw, 430px); }
-  .orbit-photo { width: clamp(72px, 23vw, 92px); border-width: 2px; border-radius: 14px; }
   .orbit-caption {
     bottom: 14px;
     display: grid;
@@ -1045,6 +1005,6 @@ body.modal-open { overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
-  .gate, .gate-card, .map-destination, .map-person img, .hero-portrait-pos, .orbit-photo, .memory-dialog, .memory-modal, .memory-card, #detail-image { transition: none; }
+  .gate, .gate-card, .map-destination, .map-person img, .hero-portrait-pos, .memory-dialog, .memory-modal, .memory-card, #detail-image { transition: none; }
   .heart { display: none; }
 }

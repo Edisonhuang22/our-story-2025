@@ -83,15 +83,15 @@ function getOrbitProfile() {
   var lowPower = (memory > 0 && memory <= 4) || (cores > 0 && cores <= 4) || saveData;
 
   if (touchDevice && lowPower) {
-    return { name: 'touch-lite', maxNodes: 34, frameInterval: 20, visibilityThreshold: -0.2, reducedEffects: true };
+    return { name: 'touch-lite', maxNodes: 34, visibilityThreshold: -0.25, reducedEffects: true };
   }
   if (touchDevice) {
-    return { name: 'touch', maxNodes: 46, frameInterval: 16, visibilityThreshold: -0.35, reducedEffects: true };
+    return { name: 'touch', maxNodes: 46, visibilityThreshold: -0.38, reducedEffects: true };
   }
   if (lowPower) {
-    return { name: 'balanced', maxNodes: 64, frameInterval: 20, visibilityThreshold: -0.45, reducedEffects: true };
+    return { name: 'balanced', maxNodes: 64, visibilityThreshold: -0.45, reducedEffects: true };
   }
-  return { name: 'desktop-single', maxNodes: Infinity, onePhotoPerStory: true, frameInterval: 16, visibilityThreshold: -0.56, reducedEffects: false };
+  return { name: 'desktop-single', maxNodes: Infinity, onePhotoPerStory: true, visibilityThreshold: -0.56, reducedEffects: false };
 }
 
 function selectOrbitPhotos(stories, maxNodes, onePhotoPerStory) {
@@ -415,7 +415,27 @@ function cross(a, b) {
   ];
 }
 
+function roundedRectPath(ctx, x, y, w, h, r) {
+  var radius = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function hexToRgba(hex, alpha) {
+  var value = parseInt(hex.slice(1), 16);
+  var r = (value >> 16) & 255;
+  var g = (value >> 8) & 255;
+  var b = value & 255;
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+}
+
 var orbitTeardown = null;
+var orbitResume = null;
 
 function renderOrbit(stories) {
   // 每次重绘前先拆掉上一轮的动画循环、观察器和事件监听：
@@ -424,11 +444,12 @@ function renderOrbit(stories) {
     orbitTeardown();
     orbitTeardown = null;
   }
+  orbitResume = null;
   orbitStage.replaceChildren();
   orbitEl.classList.remove('is-ready');
+  orbitEl.classList.remove('is-hovering-photo');
 
   var nodes = [];
-  var fragment = document.createDocumentFragment();
   var clusterColors = ['#8f83d8', '#e28b8b', '#75a998', '#d49a54', '#8aa6d1'];
   var goldenAngle = Math.PI * (3 - Math.sqrt(5));
   var selectedPhotos = selectOrbitPhotos(stories, orbitProfile.maxNodes, orbitProfile.onePhotoPerStory);
@@ -442,6 +463,7 @@ function renderOrbit(stories) {
     var helper = Math.abs(center[1]) > 0.86 ? [1, 0, 0] : [0, 1, 0];
     var tangentX = normalize(cross(helper, center));
     var tangentY = normalize(cross(center, tangentX));
+    var clusterColor = clusterColors[storyIndex % clusterColors.length];
 
     story.photos.forEach(function (photo, photoIndex) {
       if (selectedPhotos && !selectedPhotos[storyIndex + ':' + photoIndex]) return;
@@ -454,39 +476,31 @@ function renderOrbit(stories) {
         center[2] + tangentX[2] * Math.cos(localAngle) * localRadius + tangentY[2] * Math.sin(localAngle) * localRadius
       ]);
 
-      var button = document.createElement('button');
-      button.className = 'orbit-photo';
-      button.type = 'button';
-      button.style.setProperty('--cluster-color', clusterColors[storyIndex % clusterColors.length]);
-      button.style.setProperty('--photo-tilt', (((photoIndex * 7 + storyIndex * 3) % 13) - 6) + 'deg');
-      button.style.backgroundSize = 'cover';
-      button.style.backgroundPosition = 'center';
+      var tiltRad = ((((photoIndex * 7 + storyIndex * 3) % 13) - 6) * Math.PI) / 180;
       var thumbUrl = photo.thumb || photo.src;
-      button.dataset.storyIndex = String(storyIndex);
-      button.dataset.photoIndex = String(photoIndex);
-      button.setAttribute('aria-label', story.event.date + '，' + story.event.title + '，第' + (photoIndex + 1) + '张照片');
-      fragment.appendChild(button);
+      var fallbackUrl = photo.src && photo.src !== thumbUrl ? photo.src : '';
 
-      var node = {
-        el: button,
-        thumbUrl: thumbUrl,
-        loaded: false,
+      nodes.push({
         vector: vector,
         storyIndex: storyIndex,
         photoIndex: photoIndex,
-        interactive: null,
-        keyboard: null,
-        visible: null,
-        zIndex: null,
-        z: -1
-      };
-      nodes.push(node);
-      button.addEventListener('click', function () {
-        if (!drag.moved) openMemory(storyIndex, photoIndex, button);
+        clusterColor: clusterColor,
+        clusterIndex: storyIndex % clusterColors.length,
+        cosTilt: Math.cos(tiltRad),
+        sinTilt: Math.sin(tiltRad),
+        thumbUrl: thumbUrl && thumbUrl !== EMPTY_PHOTO ? thumbUrl : '',
+        fallbackUrl: fallbackUrl && fallbackUrl !== EMPTY_PHOTO ? fallbackUrl : '',
+        sprite: null,
+        loadStarted: false,
+        z: -1,
+        px: 0,
+        py: 0,
+        scale: 1,
+        opacity: 0
       });
     });
   });
-  orbitStage.appendChild(fragment);
+
   orbitEl.dataset.orbitProfile = orbitProfile.name;
   orbitEl.dataset.orbitNodes = String(nodes.length);
   if (!nodes.length) {
@@ -496,75 +510,375 @@ function renderOrbit(stories) {
     return;
   }
 
+  var canvas = document.createElement('canvas');
+  canvas.className = 'orbit-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  orbitStage.appendChild(canvas);
+  var ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
   orbitEl.classList.add('is-ready');
 
   var state = { yaw: memoryVisit.yaw, pitch: memoryVisit.pitch, vx: 0, vy: 0 };
-  var drag = { active: false, moved: false, x: 0, y: 0, time: 0, pointerId: null, capturePending: false };
+  var drag = {
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    x: 0,
+    y: 0,
+    time: 0,
+    lastMoveTime: 0,
+    pointerId: null
+  };
   var activeNodeIndex = -1;
+  var hoveredNode = null;
   var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var inView = false;
   var frame = 0;
   var lastFrame = performance.now();
+  var disposed = false;
+  var dirty = true;
 
-  function positionNodes() {
-    var width = orbitEl.clientWidth;
-    var height = orbitEl.clientHeight;
-    var radius = Math.min(width, height) * (width < 600 ? 0.37 : 0.4);
-    var sinY = Math.sin(state.yaw), cosY = Math.cos(state.yaw);
-    var sinX = Math.sin(state.pitch), cosX = Math.cos(state.pitch);
-    var nearest = 0;
+  var viewW = 0;
+  var viewH = 0;
+  var dpr = 1;
+  var centerX = 0;
+  var centerY = 0;
+  var radius = 0;
+  var cardW = 92;
+  var cardH = 69;
+  var cardRadius = 16;
+  var borderW = 3;
+  var spritePad = 14;
+  var spriteScale = 2;
+  var spriteLogicalW = cardW + spritePad * 2;
+  var spriteLogicalH = cardH + spritePad * 2;
+  var lastDrawn = [];
+  var placeholders = [];
+
+  function drawFrameTemplate(targetCanvas, clusterColor) {
+    var sw = Math.max(1, Math.round(spriteLogicalW * spriteScale));
+    var sh = Math.max(1, Math.round(spriteLogicalH * spriteScale));
+    targetCanvas.width = sw;
+    targetCanvas.height = sh;
+    var sctx = targetCanvas.getContext('2d');
+    if (!sctx) return;
+
+    sctx.setTransform(spriteScale, 0, 0, spriteScale, 0, 0);
+    sctx.clearRect(0, 0, spriteLogicalW, spriteLogicalH);
+
+    var x = spritePad;
+    var y = spritePad;
+
+    // 只为 5 种回忆簇颜色各烘焙一次阴影与相框底板，每张照片复用底板，彻底避免逐张计算 shadowBlur
+    sctx.save();
+    sctx.shadowColor = 'rgba(62, 53, 83, 0.22)';
+    sctx.shadowBlur = 12;
+    sctx.shadowOffsetX = 0;
+    sctx.shadowOffsetY = 5;
+    roundedRectPath(sctx, x, y, cardW, cardH, cardRadius);
+    sctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    sctx.fill();
+    sctx.restore();
+
+    // 1px 同色系外描边（区分不同回忆簇）
+    roundedRectPath(sctx, x - 0.5, y - 0.5, cardW + 1, cardH + 1, cardRadius + 0.5);
+    sctx.strokeStyle = hexToRgba(clusterColor, 0.45);
+    sctx.lineWidth = 1;
+    sctx.stroke();
+
+    // 内层柔色底板
+    var ix = x + borderW;
+    var iy = y + borderW;
+    var iw = cardW - borderW * 2;
+    var ih = cardH - borderW * 2;
+    var ir = Math.max(4, cardRadius - borderW);
+
+    sctx.save();
+    roundedRectPath(sctx, ix, iy, iw, ih, ir);
+    sctx.clip();
+    sctx.fillStyle = '#f6f3fb';
+    sctx.fillRect(ix, iy, iw, ih);
+    sctx.fillStyle = hexToRgba(clusterColor, 0.16);
+    sctx.fillRect(ix, iy, iw, ih);
+    sctx.restore();
+  }
+
+  function drawCardSprite(targetCanvas, clusterIndex, img) {
+    var template = placeholders[clusterIndex];
+    if (!template) return;
+    targetCanvas.width = template.width;
+    targetCanvas.height = template.height;
+    var sctx = targetCanvas.getContext('2d');
+    if (!sctx) return;
+
+    sctx.setTransform(1, 0, 0, 1, 0, 0);
+    sctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+    sctx.drawImage(template, 0, 0);
+
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+
+    sctx.setTransform(spriteScale, 0, 0, spriteScale, 0, 0);
+    var ix = spritePad + borderW;
+    var iy = spritePad + borderW;
+    var iw = cardW - borderW * 2;
+    var ih = cardH - borderW * 2;
+    var ir = Math.max(4, cardRadius - borderW);
+
+    sctx.save();
+    roundedRectPath(sctx, ix, iy, iw, ih, ir);
+    sctx.clip();
+
+    // object-fit: cover 居中裁切
+    var imgRatio = img.naturalWidth / img.naturalHeight;
+    var boxRatio = iw / ih;
+    var srcX = 0;
+    var srcY = 0;
+    var srcW = img.naturalWidth;
+    var srcH = img.naturalHeight;
+    if (imgRatio > boxRatio) {
+      srcW = img.naturalHeight * boxRatio;
+      srcX = (img.naturalWidth - srcW) * 0.5;
+    } else {
+      srcH = img.naturalWidth / boxRatio;
+      srcY = (img.naturalHeight - srcH) * 0.5;
+    }
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(img, srcX, srcY, srcW, srcH, ix, iy, iw, ih);
+
+    // 轻柔左上角高光
+    var sheen = sctx.createLinearGradient(ix, iy, ix + iw * 0.65, iy + ih * 0.65);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+    sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+    sctx.fillStyle = sheen;
+    sctx.fillRect(ix, iy, iw, ih);
+    sctx.restore();
+  }
+
+  function buildPlaceholders() {
+    placeholders = clusterColors.map(function (color) {
+      var c = document.createElement('canvas');
+      drawFrameTemplate(c, color);
+      return c;
+    });
+  }
+
+  function syncCanvasSize() {
+    var w = orbitEl.clientWidth;
+    var h = orbitEl.clientHeight;
+    if (!w || !h) return false;
+    var nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (w === viewW && h === viewH && nextDpr === dpr) return true;
+
+    viewW = w;
+    viewH = h;
+    dpr = nextDpr;
+    canvas.width = Math.max(1, Math.round(viewW * dpr));
+    canvas.height = Math.max(1, Math.round(viewH * dpr));
+
+    var isMobile = viewW <= 760;
+    centerX = viewW * 0.5;
+    centerY = viewH * (isMobile ? 0.46 : 0.48);
+    radius = Math.min(viewW, viewH) * (viewW < 600 ? 0.37 : 0.4);
+
+    var nextCardW = isMobile
+      ? Math.max(72, Math.min(92, viewW * 0.23))
+      : Math.max(82, Math.min(132, viewW * 0.095));
+    var sizeChanged = Math.abs(nextCardW - cardW) > 6 || !placeholders.length;
+    cardW = nextCardW;
+    cardH = cardW * 0.75;
+    cardRadius = isMobile ? 14 : Math.max(14, Math.min(22, viewW * 0.017));
+    borderW = isMobile ? 2 : 3;
+    spritePad = isMobile ? 10 : 14;
+    spriteScale = Math.min(dpr * 1.15, 2.2);
+    spriteLogicalW = cardW + spritePad * 2;
+    spriteLogicalH = cardH + spritePad * 2;
+
+    if (sizeChanged) {
+      buildPlaceholders();
+    }
+    dirty = true;
+    return true;
+  }
+
+  // ---------- 异步图片预解码与分帧烘焙队列（加载期间也绝不掉帧） ----------
+  var bakeQueue = [];
+  var pendingQueue = [];
+  var activeLoads = 0;
+  var MAX_CONCURRENT_LOADS = 6;
+  var activeImages = new Set();
+
+  function enqueueBake(node, img) {
+    if (disposed) return;
+    bakeQueue.push({ node: node, img: img });
+    dirty = true;
+    if (!frame && inView && !document.hidden) startAnimation();
+  }
+
+  function processBakeQueue() {
+    // 已复用底板阴影，每张烘焙耗时极低；每帧最多处理 4 张确保平滑无长任务
+    var budget = 4;
+    while (budget-- > 0 && bakeQueue.length > 0) {
+      var job = bakeQueue.shift();
+      var off = job.node.sprite || document.createElement('canvas');
+      drawCardSprite(off, job.node.clusterIndex, job.img);
+      job.node.sprite = off;
+      dirty = true;
+    }
+  }
+
+  function pumpImageLoads() {
+    while (!disposed && activeLoads < MAX_CONCURRENT_LOADS && pendingQueue.length > 0) {
+      var node = pendingQueue.shift();
+      if (!node || !node.thumbUrl) continue;
+      loadNodeImage(node, node.thumbUrl, false);
+    }
+  }
+
+  function loadNodeImage(node, url, isFallback) {
+    activeLoads++;
+    var img = new Image();
+    img.decoding = 'async';
+    activeImages.add(img);
+
+    function done() {
+      activeImages.delete(img);
+      activeLoads = Math.max(0, activeLoads - 1);
+      pumpImageLoads();
+    }
+
+    img.onload = function () {
+      if (disposed) { done(); return; }
+      if (typeof img.decode === 'function') {
+        img.decode().then(function () {
+          enqueueBake(node, img);
+          done();
+        }, function () {
+          enqueueBake(node, img);
+          done();
+        });
+      } else {
+        enqueueBake(node, img);
+        done();
+      }
+    };
+
+    img.onerror = function () {
+      activeImages.delete(img);
+      activeLoads = Math.max(0, activeLoads - 1);
+      if (!disposed && !isFallback && node.fallbackUrl) {
+        loadNodeImage(node, node.fallbackUrl, true);
+      } else {
+        pumpImageLoads();
+      }
+    };
+
+    img.src = url;
+  }
+
+  function startPriorityImageLoads() {
+    var sinY = Math.sin(state.yaw);
+    var cosY = Math.cos(state.yaw);
+    var sinX = Math.sin(state.pitch);
+    var cosX = Math.cos(state.pitch);
+
+    var ordered = nodes.slice().sort(function (a, b) {
+      var az1 = -a.vector[0] * sinY + a.vector[2] * cosY;
+      var az2 = a.vector[1] * sinX + az1 * cosX;
+      var bz1 = -b.vector[0] * sinY + b.vector[2] * cosY;
+      var bz2 = b.vector[1] * sinX + bz1 * cosX;
+      return bz2 - az2;
+    });
+
+    ordered.forEach(function (node) {
+      if (!node.loadStarted && node.thumbUrl) {
+        node.loadStarted = true;
+        pendingQueue.push(node);
+      }
+    });
+    pumpImageLoads();
+  }
+
+  function drawOrbit() {
+    if (!viewW || !viewH) {
+      if (!syncCanvasSize()) return;
+    }
+
+    var sinY = Math.sin(state.yaw);
+    var cosY = Math.cos(state.yaw);
+    var sinX = Math.sin(state.pitch);
+    var cosX = Math.cos(state.pitch);
+    var threshold = orbitProfile.visibilityThreshold;
+    var nearest = -1;
     var nearestZ = -2;
+    var visibleList = [];
 
-    nodes.forEach(function (node, index) {
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
       var v = node.vector;
       var x1 = v[0] * cosY + v[2] * sinY;
       var z1 = -v[0] * sinY + v[2] * cosY;
       var y2 = v[1] * cosX - z1 * sinX;
       var z2 = v[1] * sinX + z1 * cosX;
-      var depth = (z2 + 1) / 2;
-      var perspective = 0.7 + depth * 0.38;
-      var scale = 0.46 + depth * 0.72;
-      var opacity = 0.07 + Math.pow(depth, 1.55) * 0.93;
-      var x = x1 * radius * perspective;
-      var y = y2 * radius * perspective;
 
       node.z = z2;
-      var visible = z2 > orbitProfile.visibilityThreshold;
-      if (visible !== node.visible) {
-        node.visible = visible;
-        node.el.style.visibility = visible ? 'visible' : 'hidden';
+      if (z2 > nearestZ) {
+        nearestZ = z2;
+        nearest = i;
       }
-      if (visible) {
-        // 优先加载面向视角的照片（z2 > -0.15），显著减少首屏并发网络拥堵；其余节点在闲时或旋转到正面时顺畅载入
-        if (!node.loaded && node.thumbUrl && (z2 > -0.15 || orbitIdleLoaded)) {
-          node.loaded = true;
-          node.el.style.backgroundImage = 'url("' + node.thumbUrl.replace(/"/g, '%22') + '")';
-        }
-        node.el.style.transform = 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,0) scale(' + scale.toFixed(3) + ') rotate(' + node.el.style.getPropertyValue('--photo-tilt') + ')';
-        node.el.style.opacity = opacity.toFixed(3);
-        var nextZIndex = Math.round(depth * 100);
-        if (nextZIndex !== node.zIndex) {
-          node.zIndex = nextZIndex;
-          node.el.style.zIndex = String(nextZIndex);
-        }
-      }
-      var interactive = z2 > 0.03;
-      if (interactive !== node.interactive) {
-        node.interactive = interactive;
-        node.el.style.pointerEvents = interactive ? 'auto' : 'none';
-      }
-      var keyboard = z2 > 0.28;
-      if (keyboard !== node.keyboard) {
-        node.keyboard = keyboard;
-        node.el.tabIndex = keyboard ? 0 : -1;
-      }
-      if (z2 > nearestZ) { nearestZ = z2; nearest = index; }
-    });
+      if (z2 <= threshold) continue;
 
-    if (nearest !== activeNodeIndex) {
-      if (activeNodeIndex >= 0) nodes[activeNodeIndex].el.classList.remove('is-nearest');
+      var depth = (z2 + 1) * 0.5;
+      var perspective = 0.7 + depth * 0.38;
+      node.px = centerX + x1 * radius * perspective;
+      node.py = centerY + y2 * radius * perspective;
+      node.scale = 0.46 + depth * 0.72;
+      node.opacity = 0.07 + depth * Math.sqrt(depth) * 0.93;
+      visibleList.push(node);
+    }
+
+    visibleList.sort(function (a, b) { return a.z - b.z; });
+    lastDrawn = visibleList;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, viewW, viewH);
+
+    var halfSW = spriteLogicalW * 0.5;
+    var halfSH = spriteLogicalH * 0.5;
+    var halfCW = cardW * 0.5;
+    var halfCH = cardH * 0.5;
+    var nearestNode = nearest >= 0 ? nodes[nearest] : null;
+
+    for (var j = 0; j < visibleList.length; j++) {
+      var item = visibleList[j];
+      var s = item.scale * dpr;
+      var m11 = item.cosTilt * s;
+      var m12 = item.sinTilt * s;
+      var sprite = item.sprite || placeholders[item.clusterIndex];
+
+      ctx.setTransform(m11, m12, -m12, m11, item.px * dpr, item.py * dpr);
+      ctx.globalAlpha = item.opacity;
+      if (sprite) {
+        ctx.drawImage(sprite, -halfSW, -halfSH, spriteLogicalW, spriteLogicalH);
+      }
+
+      if (item === nearestNode || item === hoveredNode) {
+        roundedRectPath(ctx, -halfCW - 1, -halfCH - 1, cardW + 2, cardH + 2, cardRadius + 1);
+        ctx.strokeStyle = item.clusterColor;
+        ctx.lineWidth = item === hoveredNode ? 3 : 2.5;
+        ctx.stroke();
+      }
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    dirty = false;
+
+    if (nearest >= 0 && nearest !== activeNodeIndex) {
       activeNodeIndex = nearest;
-      nodes[nearest].el.classList.add('is-nearest');
       var story = stories[nodes[nearest].storyIndex];
       orbitDate.textContent = story.event.date;
       orbitTitle.textContent = story.event.title;
@@ -572,140 +886,265 @@ function renderOrbit(stories) {
     }
   }
 
+  function isPaused() {
+    return disposed || !inView || document.hidden || document.body.classList.contains('modal-open');
+  }
+
   function animate(now) {
-    if (disposed) { frame = 0; return; }
-    if (!inView) { frame = 0; return; }
-    if (now - lastFrame < orbitProfile.frameInterval) { frame = requestAnimationFrame(animate); return; }
-    var delta = Math.min(40, now - lastFrame);
+    if (isPaused()) {
+      frame = 0;
+      return;
+    }
+
+    var delta = Math.min(40, Math.max(0, now - lastFrame));
     lastFrame = now;
+
+    if (bakeQueue.length > 0) {
+      processBakeQueue();
+    }
+
+    var moving = drag.active;
     if (!drag.active && !reducedMotion) {
       state.yaw += state.vx * delta + 0.000035 * delta;
       state.pitch += state.vy * delta;
-      state.vx *= Math.pow(0.94, delta / 16);
-      state.vy *= Math.pow(0.94, delta / 16);
+      var decay = Math.pow(0.94, delta / 16);
+      state.vx *= decay;
+      state.vy *= decay;
+      if (Math.abs(state.vx) < 0.000002) state.vx = 0;
+      if (Math.abs(state.vy) < 0.000002) state.vy = 0;
       state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch));
+      moving = true;
     }
-    positionNodes();
-    frame = requestAnimationFrame(animate);
+
+    if (moving || dirty) {
+      drawOrbit();
+    }
+
+    if (!reducedMotion || drag.active || bakeQueue.length > 0) {
+      frame = requestAnimationFrame(animate);
+    } else {
+      frame = 0;
+    }
   }
 
   function startAnimation() {
-    if (disposed || frame) return;
+    if (frame || isPaused()) return;
     lastFrame = performance.now();
     frame = requestAnimationFrame(animate);
   }
+  orbitResume = startAnimation;
 
-  var orbitIdleLoaded = false;
-  var disposed = false;
-  var idleHandle = 0;
-  function idleLoadOrbitPhotos() {
-    if (disposed || orbitIdleLoaded || !nodes.length) return;
-    var unloaded = nodes.filter(function (n) { return !n.loaded && n.thumbUrl; });
-    if (!unloaded.length) { orbitIdleLoaded = true; return; }
-    var chunk = unloaded.slice(0, 4);
-    chunk.forEach(function (n) {
-      n.loaded = true;
-      n.el.style.backgroundImage = 'url("' + n.thumbUrl.replace(/"/g, '%22') + '")';
-    });
-    if (window.requestIdleCallback) {
-      idleHandle = window.requestIdleCallback(idleLoadOrbitPhotos, { timeout: 1000 });
-    } else {
-      idleTimer = setTimeout(idleLoadOrbitPhotos, 80);
+  function hitTest(clientX, clientY, isTouch) {
+    if (!lastDrawn.length) return null;
+    var rect = orbitEl.getBoundingClientRect();
+    var mx = clientX - rect.left;
+    var my = clientY - rect.top;
+    var slop = isTouch ? 6 : 2;
+    var halfW = cardW * 0.5 + slop;
+    var halfH = cardH * 0.5 + slop;
+
+    for (var i = lastDrawn.length - 1; i >= 0; i--) {
+      var node = lastDrawn[i];
+      if (node.z <= 0.03) continue;
+      var dx = mx - node.px;
+      var dy = my - node.py;
+      var lx = (dx * node.cosTilt + dy * node.sinTilt) / node.scale;
+      var ly = (-dx * node.sinTilt + dy * node.cosTilt) / node.scale;
+      if (Math.abs(lx) <= halfW && Math.abs(ly) <= halfH) {
+        return node;
+      }
     }
+    return null;
   }
-  var idleTimer = setTimeout(idleLoadOrbitPhotos, 500);
 
   var observer = new IntersectionObserver(function (entries) {
-    inView = entries[0].isIntersecting;
-    if (inView) startAnimation();
+    inView = Boolean(entries[0] && entries[0].isIntersecting);
+    if (inView) {
+      syncCanvasSize();
+      dirty = true;
+      drawOrbit();
+      startAnimation();
+    }
   }, { threshold: 0.05 });
   observer.observe(orbitEl);
 
+  var resizeObserver = null;
+  function onResize() {
+    if (syncCanvasSize()) {
+      drawOrbit();
+    }
+  }
+  if (typeof ResizeObserver === 'function') {
+    resizeObserver = new ResizeObserver(onResize);
+    resizeObserver.observe(orbitEl);
+  }
+  window.addEventListener('resize', onResize);
+
+  function onVisibilityChange() {
+    if (!document.hidden && inView) startAnimation();
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
   function onPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
+    if (drag.active && e.pointerId !== drag.pointerId) return;
     drag.active = true;
     drag.moved = false;
+    drag.startX = e.clientX;
+    drag.startY = e.clientY;
     drag.x = e.clientX;
     drag.y = e.clientY;
     drag.time = performance.now();
+    drag.lastMoveTime = drag.time;
     drag.pointerId = e.pointerId;
-    drag.capturePending = Boolean(e.target.closest('.orbit-photo'));
     state.vx = 0;
     state.vy = 0;
     orbitEl.classList.add('is-dragging');
-    if (!drag.capturePending) {
-      try { orbitEl.setPointerCapture(e.pointerId); } catch (err) {}
-    }
+    try { orbitEl.setPointerCapture(e.pointerId); } catch (err) {}
+    startAnimation();
   }
 
   function onPointerMove(e) {
-    if (!drag.active) return;
+    if (!drag.active) {
+      if (e.pointerType === 'mouse') {
+        var hit = hitTest(e.clientX, e.clientY, false);
+        if (hit !== hoveredNode) {
+          hoveredNode = hit;
+          orbitEl.classList.toggle('is-hovering-photo', Boolean(hit));
+          dirty = true;
+          if (!frame) drawOrbit();
+        }
+      }
+      return;
+    }
+    if (e.pointerId !== drag.pointerId) return;
+
+    var now = performance.now();
     var dx = e.clientX - drag.x;
     var dy = e.clientY - drag.y;
-    var elapsed = Math.max(8, performance.now() - drag.time);
-    if (Math.abs(dx) + Math.abs(dy) > 3) {
-      drag.moved = true;
-      if (drag.capturePending) {
-        drag.capturePending = false;
-        try { orbitEl.setPointerCapture(drag.pointerId); } catch (err) {}
-      }
-    }
+    var elapsed = Math.max(4, now - drag.time);
+    var totalDist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+    if (totalDist > 6) drag.moved = true;
+
     state.yaw += dx * 0.006;
-    state.pitch -= dy * 0.005;
-    state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch));
-    state.vx = dx * 0.006 / elapsed;
-    state.vy = -dy * 0.005 / elapsed;
+    state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch - dy * 0.005));
+
+    // 指数滑动平均速度，消除手指抬起瞬间的速度毛刺
+    var instVx = Math.max(-0.012, Math.min(0.012, (dx * 0.006) / elapsed));
+    var instVy = Math.max(-0.01, Math.min(0.01, (-dy * 0.005) / elapsed));
+    state.vx = state.vx * 0.45 + instVx * 0.55;
+    state.vy = state.vy * 0.45 + instVy * 0.55;
+
     drag.x = e.clientX;
     drag.y = e.clientY;
-    drag.time = performance.now();
+    drag.time = now;
+    drag.lastMoveTime = now;
+    dirty = true;
+    if (reducedMotion || !frame) drawOrbit();
   }
 
-  function endDrag() {
+  function onPointerUp(e) {
+    if (!drag.active || e.pointerId !== drag.pointerId) return;
+    var wasMoved = drag.moved;
+    var elapsedSinceMove = performance.now() - drag.lastMoveTime;
     drag.active = false;
-    drag.capturePending = false;
     drag.pointerId = null;
     orbitEl.classList.remove('is-dragging');
-    setTimeout(function () { drag.moved = false; }, 0);
+    try { orbitEl.releasePointerCapture(e.pointerId); } catch (err) {}
+
+    // 如果手指停顿超过 80ms 才松开，清零惯性，避免误滑出
+    if (elapsedSinceMove > 80) {
+      state.vx = 0;
+      state.vy = 0;
+    }
+
+    if (!wasMoved) {
+      var hit = hitTest(e.clientX, e.clientY, e.pointerType !== 'mouse');
+      if (hit) {
+        openMemory(hit.storyIndex, hit.photoIndex, orbitEl);
+      }
+    }
   }
+
+  function onPointerCancel(e) {
+    if (!drag.active || e.pointerId !== drag.pointerId) return;
+    drag.active = false;
+    drag.moved = false;
+    drag.pointerId = null;
+    state.vx = 0;
+    state.vy = 0;
+    orbitEl.classList.remove('is-dragging');
+  }
+
+  function onPointerLeave() {
+    if (hoveredNode) {
+      hoveredNode = null;
+      orbitEl.classList.remove('is-hovering-photo');
+      dirty = true;
+      if (!frame) drawOrbit();
+    }
+  }
+
   function onKeyDown(e) {
     var handled = true;
     if (e.key === 'ArrowLeft') state.yaw -= 0.18;
     else if (e.key === 'ArrowRight') state.yaw += 0.18;
-    else if (e.key === 'ArrowUp') state.pitch += 0.14;
-    else if (e.key === 'ArrowDown') state.pitch -= 0.14;
+    else if (e.key === 'ArrowUp') state.pitch = Math.min(1.25, state.pitch + 0.14);
+    else if (e.key === 'ArrowDown') state.pitch = Math.max(-1.25, state.pitch - 0.14);
     else if (e.key === 'Enter' && activeNodeIndex >= 0) {
       var active = nodes[activeNodeIndex];
       openMemory(active.storyIndex, active.photoIndex, orbitEl);
     } else handled = false;
-    if (handled) { e.preventDefault(); positionNodes(); }
+    if (handled) {
+      e.preventDefault();
+      dirty = true;
+      drawOrbit();
+    }
   }
 
   orbitEl.addEventListener('pointerdown', onPointerDown);
   orbitEl.addEventListener('pointermove', onPointerMove);
-  orbitEl.addEventListener('pointerup', endDrag);
-  orbitEl.addEventListener('pointercancel', endDrag);
+  orbitEl.addEventListener('pointerup', onPointerUp);
+  orbitEl.addEventListener('pointercancel', onPointerCancel);
+  orbitEl.addEventListener('pointerleave', onPointerLeave);
   orbitEl.addEventListener('keydown', onKeyDown);
-  window.addEventListener('resize', positionNodes);
 
   orbitTeardown = function () {
     disposed = true;
-    clearTimeout(idleTimer);
-    if (idleHandle && window.cancelIdleCallback) window.cancelIdleCallback(idleHandle);
-    idleHandle = 0;
+    memoryVisit.yaw = state.yaw;
+    memoryVisit.pitch = state.pitch;
+    orbitResume = null;
     cancelAnimationFrame(frame);
     frame = 0;
     observer.disconnect();
+    if (resizeObserver) resizeObserver.disconnect();
+    window.removeEventListener('resize', onResize);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     orbitEl.removeEventListener('pointerdown', onPointerDown);
     orbitEl.removeEventListener('pointermove', onPointerMove);
-    orbitEl.removeEventListener('pointerup', endDrag);
-    orbitEl.removeEventListener('pointercancel', endDrag);
+    orbitEl.removeEventListener('pointerup', onPointerUp);
+    orbitEl.removeEventListener('pointercancel', onPointerCancel);
+    orbitEl.removeEventListener('pointerleave', onPointerLeave);
     orbitEl.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('resize', positionNodes);
     orbitEl.classList.remove('is-dragging');
-    orbitEl.classList.remove('is-nearest');
+    orbitEl.classList.remove('is-hovering-photo');
+    pendingQueue.length = 0;
+    bakeQueue.length = 0;
+    activeImages.forEach(function (img) {
+      img.onload = null;
+      img.onerror = null;
+    });
+    activeImages.clear();
+    nodes.forEach(function (n) {
+      if (n.sprite) { n.sprite.width = 0; n.sprite.height = 0; n.sprite = null; }
+    });
+    placeholders.forEach(function (c) { c.width = 0; c.height = 0; });
+    placeholders.length = 0;
   };
 
-  positionNodes();
+  syncCanvasSize();
+  drawOrbit();
+  startPriorityImageLoads();
 }
 
 /* ---------- 照片与文字详情 ---------- */
@@ -1006,6 +1445,7 @@ function initMemoryModal(_stories) {
     if (modal.hidden) return;
     modal.classList.remove('is-open');
     document.body.classList.remove('modal-open');
+    if (orbitResume) orbitResume();
     background.forEach(function (el) { el.inert = false; });
     hideTimer = setTimeout(function () {
       modal.hidden = true;
