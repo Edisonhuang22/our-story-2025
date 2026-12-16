@@ -710,7 +710,7 @@ body.loaded .hero-portrait { animation: fadeOpacity 0.7s ease 0.1s both; }
 #perspective-status { color: var(--accent-deep); font-size: 0.72rem; }
 .perspective-login { margin-top: 22px; font-size: 0.78rem; }
 .perspective-login button, .sync-link { padding: 0; border: 0; color: var(--accent-deep); background: transparent; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; font: inherit; }
-.sync-account { position: fixed; z-index: 4900; right: 22px; bottom: 22px; padding: 10px 15px; border: 1px solid #ddd2e8; border-radius: 999px; background: #fffdfa; color: var(--accent-deep); box-shadow: 0 10px 28px #51406124; cursor: pointer; font: 0.78rem/1.2 inherit; }
+.sync-account { position: fixed; z-index: 4900; right: 22px; bottom: calc(22px + env(safe-area-inset-bottom, 0px)); padding: 10px 15px; border: 1px solid #ddd2e8; border-radius: 999px; background: #fffdfa; color: var(--accent-deep); box-shadow: 0 10px 28px #51406124; cursor: pointer; font: 0.78rem/1.2 inherit; }
 .sync-account.is-signed-in { background: var(--accent-deep); border-color: var(--accent-deep); color: #fff; }
 .sync-dialog { width: min(420px, calc(100vw - 32px)); margin: auto; padding: 32px; border: 1px solid #e3d9ec; border-radius: 20px; color: var(--ink); background: #fffdfa; box-shadow: 0 20px 60px #3326483d; }
 .sync-dialog::backdrop { background: #2a2536a6; backdrop-filter: blur(8px); }
@@ -1001,6 +1001,8 @@ body.modal-open { overflow: hidden; }
   .detail-copy { overflow: visible; padding: 1.8rem 1.35rem 2.2rem; }
   .detail-text { margin-top: 1rem; font-size: 0.94rem; }
   .detail-note { margin-top: 1.4rem; }
+  .sync-account { right: 14px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); padding: 8px 13px; font-size: 0.75rem; }
+  .egg-footer { margin: 1.2rem auto calc(5.2rem + env(safe-area-inset-bottom, 0px)); padding: 0.75rem 1.4rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

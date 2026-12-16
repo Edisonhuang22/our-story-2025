@@ -36,7 +36,7 @@ main.egg-page { max-width: 1000px; }
 #letter-content .essay-p { overflow-wrap: anywhere; white-space: pre-wrap; }
 .letter-memory-link { display: block; width: fit-content; margin: 24px auto 0; color: var(--accent-deep); font-size: 0.9rem; text-underline-offset: 5px; }
 @media (max-width: 600px) {
-  main.egg-page { padding: 44px 18px 60px; }
+  main.egg-page { padding: 44px 18px calc(84px + env(safe-area-inset-bottom, 0px)); }
   .letter-list { grid-template-columns: 1fr; }
   .letter-envelope { min-height: 216px; padding: 26px; }
   .letter-fields { grid-template-columns: 1fr; gap: 20px; }

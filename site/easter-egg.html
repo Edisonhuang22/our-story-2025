@@ -14,19 +14,15 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="img/icons/apple-touch-icon.png?v=3">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🥚</text></svg>">
-  <link rel="stylesheet" href="css/style.css?v=dfb7ca94">
-  <link rel="stylesheet" href="css/mailbox.css?v=c54e6d8c">
+  <link rel="stylesheet" href="css/style.css?v=49163c7a">
+  <link rel="stylesheet" href="css/mailbox.css?v=1637586a">
   <link rel="preload" as="image" href="img/gate/girl.webp" type="image/webp">
   <link rel="preload" as="image" href="img/gate/boy.webp" type="image/webp">
   <link rel="stylesheet" href="css/egg.css?v=19b5cfbb">
 </head>
 <body>
-  <div id="gate" class="gate" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+  <div id="gate" class="gate" role="dialog" aria-modal="true" aria-label="江西会合入口">
     <div class="gate-card" id="gate-card">
-      <p class="gate-kicker">REUNION MISSION</p>
-      <h2 class="gate-title" id="gate-title">一起去江西</h2>
-      <p class="gate-hint" id="gate-hint">让大大布学长和小小二学妹在江西会合。</p>
-
       <div class="china-stage" id="china-stage">
         <img class="china-map" src="img/gate/china-map.svg" alt="" width="1000" height="850" draggable="false">
 
@@ -36,7 +32,7 @@
           id="gate-girl"
           type="button"
           aria-label="小小二学妹，拖动到江西"
-          aria-describedby="gate-hint gate-status"
+          aria-describedby="gate-status"
         >
           <img src="img/gate/girl.webp" alt="" width="522" height="478" draggable="false">
           <span class="map-person-name">小小二学妹</span>
@@ -46,7 +42,7 @@
           id="gate-boy"
           type="button"
           aria-label="大大布学长，拖动到江西"
-          aria-describedby="gate-hint gate-status"
+          aria-describedby="gate-status"
         >
           <img src="img/gate/boy.webp" alt="" width="528" height="472" draggable="false">
           <span class="map-person-name">大大布学长</span>
@@ -54,7 +50,7 @@
         <span class="map-reunion-flare" aria-hidden="true"></span>
       </div>
 
-      <p class="gate-status" id="gate-status" aria-live="polite">把他们都拖到江西 · 也可以使用方向键</p>
+      <p class="gate-status" id="gate-status" aria-live="polite">把他们都拖到江西</p>
     </div>
   </div>
 
@@ -70,7 +66,7 @@
       <div class="locked-card">
         <span class="locked-icon" aria-hidden="true">💌</span>
         <h2>信箱已上锁</h2>
-        <p>这里收录着大大布与小小二写给彼此的信件与纸上字迹。<br>请登录账号解锁信箱。</p>
+        <p>登录后解锁信箱</p>
         <button class="pill-btn locked-login-btn" type="button" id="mailbox-locked-login">登录查看信箱</button>
       </div>
     </section>
@@ -83,8 +79,6 @@
       <div class="letter-list" id="letter-list"></div>
       <div class="stack-controls"><button class="mail-link" id="previous-envelope" type="button">← 上一封</button><span id="stack-position" aria-live="polite"></span><button class="mail-link" id="next-envelope" type="button">下一封 →</button></div>
       <button class="draft-link" id="resume-draft" type="button" hidden>继续上次没写完的信 →</button>
-      <p class="mailbox-local-note" id="mailbox-sync-note">当前信件只保存在本机。登录后可同步给对方。</p>
-      <button class="mail-link" id="mailbox-sync-button" type="button">登录后同步信箱</button>
     </section>
 
     <section class="letter-compose" id="letter-compose" aria-labelledby="compose-title" hidden>
@@ -96,7 +90,7 @@
         </div>
         <label>信的标题<input id="letter-title" maxlength="80" required placeholder="给这封信起一个名字"></label>
         <label>电子版内容<textarea id="letter-body" rows="12" maxlength="30000" placeholder="慢慢写，也可以只收录实体信照片。"></textarea></label>
-        <section class="paper-photos"><h3>实体信件照片</h3><p>可以和电子版一起保存，多页信件按添加顺序展示。</p><input id="compose-photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="添加实体信件照片"><div id="compose-photos" class="photo-grid"></div></section>
+        <section class="paper-photos"><h3>实体信件照片</h3><input id="compose-photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="添加实体信件照片"><div id="compose-photos" class="photo-grid"></div></section>
         <label>关联一段回忆（可选）<select id="letter-memory"><option value="">不关联回忆</option></select></label>
         <div class="letter-form-footer"><button class="small-btn" type="submit">收进信箱</button><span id="draft-status" role="status"></span></div>
       </form>
@@ -108,7 +102,7 @@
         <div class="reader-actions"><button class="mail-link" id="edit-letter" type="button" hidden>修改这封信</button><button class="mail-link mail-danger" id="delete-letter" type="button" hidden>删除这封信</button><button class="mail-link" id="download-letter" type="button">下载文字</button></div>
       </div>
       <div id="letter-content" tabindex="-1"></div>
-      <section class="paper-photos"><h3>纸上的字迹</h3><p>收好这封信的实体照片，点击可放大阅读。</p><input id="reader-photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="为这封信添加实体照片"><div id="reader-photos" class="photo-grid"></div></section>
+      <section class="paper-photos"><h3>纸上的字迹</h3><input id="reader-photo-input" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="为这封信添加实体照片"><div id="reader-photos" class="photo-grid"></div></section>
       <a class="letter-memory-link" id="letter-memory-link" hidden>看看这封信里的回忆 ↗</a>
     </section>
     <p class="mailbox-status" id="mailbox-status" role="status"></p>
@@ -124,7 +118,7 @@
 
   <script src="js/gate.js?v=922eb06e"></script>
   <script src="js/vendor/supabase-2.118.0.min.js?v=31c3a326"></script>
-  <script src="js/sync.js?v=9123da7e"></script>
+  <script src="js/sync.js?v=81b3af8c"></script>
   <dialog id="photo-viewer"><div class="photo-viewer-toolbar"><button id="photo-previous" type="button">上一页</button><span id="photo-page"></span><button id="photo-next" type="button">下一页</button><button id="photo-zoom" type="button">查看原尺寸</button><button id="photo-close" type="button">关闭 ×</button></div><div class="photo-viewer-scroll"><img id="photo-full" alt="实体信件照片"></div></dialog>
   <script src="js/mailbox.js?v=962e39d7"></script>
   <script src="js/egg.js?v=ad17be2c"></script>
