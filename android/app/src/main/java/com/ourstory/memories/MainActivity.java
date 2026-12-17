@@ -2,7 +2,10 @@ package com.ourstory.memories;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
 import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Insets;
 import android.graphics.drawable.ClipDrawable;
@@ -10,13 +13,18 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.JsResult;
+import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -29,10 +37,24 @@ import android.widget.ProgressBar;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+
 public class MainActivity extends Activity {
     private static final String HOME_URL = "https://edisonhuang22.github.io/our-story-2025/";
-    private static final String ALLOWED_HOST = "edisonhuang22.github.io";
+    private static final String[] ALLOWED_HOSTS = {
+        "edisonhuang22.github.io"
+    };
     private static final int REQ_FILE_CHOOSER = 1001;
+
+    private boolean isAllowedAppHost(String host) {
+        if (host == null) return false;
+        for (String allowed : ALLOWED_HOSTS) {
+            if (allowed.equalsIgnoreCase(host)) return true;
+        }
+        return false;
+    }
 
     private WebView webView;
     private ProgressBar progressBar;
@@ -114,7 +136,7 @@ public class MainActivity extends Activity {
         if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction())) {
             Uri data = intent.getData();
             if (data != null && "https".equalsIgnoreCase(data.getScheme())
-                && ALLOWED_HOST.equalsIgnoreCase(data.getHost())) {
+                && isAllowedAppHost(data.getHost())) {
                 return data.toString();
             }
         }
@@ -156,13 +178,51 @@ public class MainActivity extends Activity {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(webView, true);
 
+        webView.addJavascriptInterface(new BlobDownloadBridge(), "OurStoryAndroid");
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            if (url == null) return;
+            String suggested = URLUtil.guessFileName(url, contentDisposition, mimeType);
+            if (url.startsWith("blob:")) {
+                String safeUrl = url.replace("\\", "\\\\").replace("'", "\\'");
+                String safeMime = (mimeType != null ? mimeType : "application/octet-stream").replace("'", "");
+                webView.evaluateJavascript(
+                    "(function(){fetch('" + safeUrl + "').then(function(r){return r.blob();}).then(function(b){"
+                    + "var fr=new FileReader();fr.onloadend=function(){"
+                    + "if(window.OurStoryAndroid)window.OurStoryAndroid.saveDataUrl(fr.result,'','" + safeMime + "');"
+                    + "};fr.readAsDataURL(b);});})()",
+                    null
+                );
+                return;
+            }
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+                try {
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                    req.setMimeType(mimeType);
+                    if (userAgent != null) req.addRequestHeader("User-Agent", userAgent);
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setTitle(suggested);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, suggested);
+                    DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        dm.enqueue(req);
+                        Toast.makeText(MainActivity.this, "已开始下载：" + suggested, Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "下载启动失败", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (uri == null) return false;
                 String scheme = uri.getScheme();
-                if ("https".equalsIgnoreCase(scheme) && ALLOWED_HOST.equalsIgnoreCase(uri.getHost())) {
+                if ("blob".equalsIgnoreCase(scheme) || "data".equalsIgnoreCase(scheme)) {
+                    return false;
+                }
+                if ("https".equalsIgnoreCase(scheme) && isAllowedAppHost(uri.getHost())) {
                     lastRequestedUrl = uri.toString();
                     return false;
                 }
@@ -207,10 +267,22 @@ public class MainActivity extends Activity {
 
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("image/*");
                 String[] acceptTypes = fileChooserParams != null ? fileChooserParams.getAcceptTypes() : null;
+                boolean acceptsVideo = false;
+                if (acceptTypes != null) {
+                    for (String t : acceptTypes) {
+                        if (t != null && t.toLowerCase().contains("video")) {
+                            acceptsVideo = true;
+                            break;
+                        }
+                    }
+                }
+                intent.setType(acceptsVideo ? "*/*" : "image/*");
                 if (acceptTypes != null && acceptTypes.length > 0 && acceptTypes[0] != null && !acceptTypes[0].isEmpty()) {
-                    intent.putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes);
+                    String[] expanded = acceptTypes.length == 1 && acceptTypes[0].contains(",")
+                        ? acceptTypes[0].split(",")
+                        : acceptTypes;
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, expanded);
                 }
                 if (fileChooserParams == null || fileChooserParams.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
                     intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -262,8 +334,8 @@ public class MainActivity extends Activity {
             + "a{display:inline-block;padding:11px 26px;border-radius:999px;background:#6d5ca8;color:#fff;"
             + "text-decoration:none;font-size:.9rem}"
             + "</style></head><body><div class='card'><div style='font-size:2rem'>💌</div>"
-            + "<h1>暂时连不上服务器</h1>"
-            + "<p>请检查手机网络或代理（VPN）是否已开启，然后点击下方按钮重试。</p>"
+            + "<h1>暂时连不上网络</h1>"
+            + "<p>请检查手机数据网络或 Wi-Fi 连接是否正常（若使用海外节点请确认连接状态），然后点击下方按钮重试。</p>"
             + "<a href='" + safeTarget + "'>重新加载</a>"
             + "</div></body></html>";
         webView.loadDataWithBaseURL(HOME_URL, html, "text/html", "UTF-8", null);
@@ -295,13 +367,80 @@ public class MainActivity extends Activity {
         callback.onReceiveValue(results);
     }
 
+    private final class BlobDownloadBridge {
+        @JavascriptInterface
+        public void saveDataUrl(String dataUrl, String explicitName, String fallbackMime) {
+            runOnUiThread(() -> {
+                String currentUrl = webView != null ? webView.getUrl() : null;
+                if (currentUrl == null) return;
+                Uri currentUri = Uri.parse(currentUrl);
+                if (!"https".equalsIgnoreCase(currentUri.getScheme()) || !isAllowedAppHost(currentUri.getHost())) {
+                    return;
+                }
+                if (dataUrl == null || !dataUrl.startsWith("data:")) {
+                    Toast.makeText(MainActivity.this, "导出失败：数据为空", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                int comma = dataUrl.indexOf(',');
+                if (comma < 0) return;
+                String meta = dataUrl.substring(5, comma);
+                String mime = fallbackMime != null && !fallbackMime.isEmpty() ? fallbackMime : "application/octet-stream";
+                int semi = meta.indexOf(';');
+                if (semi > 0) mime = meta.substring(0, semi);
+
+                String ext = mime.contains("zip") ? ".zip" : (mime.contains("text") ? ".txt" : ".bin");
+                String fileName = (explicitName != null && !explicitName.trim().isEmpty())
+                    ? explicitName.trim()
+                    : ("我们的故事导出-" + (System.currentTimeMillis() / 1000) + ext);
+
+                try {
+                    byte[] bytes = Base64.decode(dataUrl.substring(comma + 1), Base64.DEFAULT);
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        ContentValues values = new ContentValues();
+                        values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                        values.put(MediaStore.Downloads.MIME_TYPE, mime);
+                        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                        ContentResolver resolver = getContentResolver();
+                        Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                        if (itemUri != null) {
+                            try (OutputStream os = resolver.openOutputStream(itemUri)) {
+                                if (os != null) os.write(bytes);
+                            }
+                            Toast.makeText(MainActivity.this, "已保存到手机「下载」目录：" + fileName, Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                    }
+                    File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (dir != null) {
+                        File out = new File(dir, fileName);
+                        try (FileOutputStream fos = new FileOutputStream(out)) {
+                            fos.write(bytes);
+                        }
+                        Toast.makeText(MainActivity.this, "已保存：" + out.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "保存文件失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+    }
+
     private void handleBackAction() {
         webView.evaluateJavascript(
             "(function(){"
+            + "var lb=document.getElementById('memory-lightbox');"
+            + "if(lb&&lb.open){lb.close();return 'closed';}"
             + "var d=document.querySelector('dialog[open]');"
             + "if(d){var ev=new Event('cancel',{cancelable:true});if(d.dispatchEvent(ev))d.close();return 'closed';}"
             + "var m=document.getElementById('memory-modal');"
             + "if(m&&!m.hidden&&window.closeMemoryModal){window.closeMemoryModal();return 'closed';}"
+            + "var lr=document.getElementById('letter-reader');var btm=document.getElementById('back-to-mailbox');"
+            + "if(lr&&!lr.hidden&&btm){btm.click();return 'closed';}"
+            + "var lc=document.getElementById('letter-compose');var cl=document.getElementById('cancel-letter');"
+            + "if(lc&&!lc.hidden&&cl){cl.click();return 'closed';}"
+            + "var g=document.getElementById('gate');"
+            + "if(g&&g.classList.contains('is-visible')&&localStorage.getItem('story-gate-complete')==='1'){"
+            + "g.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return 'closed';}"
             + "return 'none';"
             + "})()",
             value -> {

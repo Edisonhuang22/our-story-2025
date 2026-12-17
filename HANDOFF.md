@@ -59,7 +59,7 @@ GitHub Pages 的 CDN 会把资源缓存 10 分钟，`?v=` 忘了改就会出现"
 
 - 项目 URL 和 publishable key 明文写在 `site/js/sync.js` 顶部——这是**设计如此**（publishable key 本来就是公开的，安全全靠 RLS）。
 - **service_role key 绝对不要写进 `site/` 里的任何文件**，它绕过 RLS。
-- **"谁是谁"只由数据库决定**：`story_member_role()` 读 JWT 里的邮箱，返回「大大布」/「小小二」/null。前端登录后调这个 RPC 拿身份，**公网 JS 里不再有任何邮箱地址**。加人/换人只改 `supabase/001-memory-sync.sql` 里那个函数并重跑它，前端一行都不用动。
+- **"谁是谁"只由数据库决定**：`story_member_role()` 从非公开的 `private_config.story_members` 表读取 JWT 邮箱对应的成员身份，返回「大大布」/「小小二」/null。前端登录后调这个 RPC 拿身份，**公网 JS 与 SQL 仓库里均不再硬编码任何邮箱地址**。加人/换人只改云端 `private_config.story_members` 表，前端一行都不用动。
 
 ### 首次搭建的执行顺序
 
@@ -97,7 +97,7 @@ Storage 用两个**私有桶**：`story-gallery`（回忆照片）、`story-lett
 | 上传体积 | 前端压缩后单张上限 10 MB（三处文案已统一）。压缩逻辑在 `sync.js` 的 `compressImage`。 |
 | `static_src` | 早期 88 张照片是静态图片，行里只有 `static_src` 没有 `storage_path`；新上传的正好相反。两种都要兼容。 |
 | 正文到底写哪张表 | **"编辑回忆"只管 `story_gallery_entries.body`（卡片/时间线上的主叙事）**；"大大布记得的 / 小小二记得的"是 `memory_perspectives`，只能在详情弹窗里写。两边各有一个写入口，别再把它们混在一起——混过一次，表现为"改了正文但卡片没变"。 |
-| 会合门的两个标记 | `story-map-complete`（session，本次浏览已过关）+ `story-gate-complete`（local，曾经通过，彩蛋页据此放行）。旧的 `unlocked` 只在检测到时迁移一次。 |
+| `会合门的两个标记` | `story-map-complete`（session，本次浏览已过关）+ `story-gate-complete`（local，曾经通关过，下次冷启动或已登录态直接放行；右下角账号菜单里可随时点「重温江西会合」）。 |
 | 时间线/回忆球需要登录 | 没登录时 `#orbit-panel` 是 hidden 的，这是故意的，不是 bug。 |
 
 ## 8. 验收
@@ -110,7 +110,7 @@ node work/pwtest/audit-shots.mjs          # 首屏字节、控制台错误、降
 node work/pwtest/audit-shots2.mjs         # 移动端点击区域、横向溢出
 ```
 
-改动的优先级清单在 `待改清单.md`，进度也记在那里。
+改动的历史优先级清单在本地 `work/待改清单.md`（已移入 `work/` 并加入 `.gitignore`，不再推入公开仓库）。
 
 ## 9. 不要动的部分
 

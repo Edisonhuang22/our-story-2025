@@ -10,7 +10,8 @@
 | 002 | `002-gallery-management.sql` | 建 `story_gallery_entries` / `story_gallery_photos`，建 `story-gallery` 桶与策略 | 一次 |
 | 003 | `003-migrate-to-supabase-complete.sql` | 把早期 88 张静态照片和那封信的行数据写进库（只写行，图片文件本身另说） | 一次；**要在 002 之后** |
 | 004 | `004-fix-privacy-leaks.sql` | 收紧 `story_letters` / `story_gallery_photos` / `story_gallery_entries` 的策略，堵住匿名读 | 每次发现策略回退都可以重跑 |
-| 005 | `005-fix-anon-entry-leak.sql` | 专门把 `story_gallery_entries` 的匿名读彻底关掉（`revoke all from anon` + 只留成员策略） | **最后跑**，跑完用文末的两条校验 SQL 确认 |
+| 005 | `005-fix-anon-entry-leak.sql` | 专门把 `story_gallery_entries` 的匿名读彻底关掉（`revoke all from anon` + 只留成员策略） | 补洞脚本 |
+| 006 | `006-comprehensive-improvements.sql` | 建立非公开 `private_config` 白名单与密钥表、首屏合照私有 RPC、通知 Webhook 鉴权、相册 Realtime、乐观锁与 30 天软删除回收站、照片排序/批注/短视频/原片、信箱火漆拆封/时光慢递/缩略图及索引 | **最后跑**（幂等，可重复执行） |
 
 > 001–003 是"从零搭起来"，004–005 是"补洞"。已经有数据的环境**不要重跑 001–003**（虽然幂等，但 003 会把正文写成空串——见下）。
 

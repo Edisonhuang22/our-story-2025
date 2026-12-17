@@ -16,7 +16,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💌</text></svg>">
   <link rel="preload" as="image" href="img/gate/girl.webp" type="image/webp">
   <link rel="preload" as="image" href="img/gate/boy.webp" type="image/webp">
-  <link rel="stylesheet" href="css/style.css?v=49163c7a">
+  <link rel="stylesheet" href="css/style.css?v=bb32f187">
 </head>
 <body>
   <div id="gate" class="gate" role="dialog" aria-modal="true" aria-label="江西会合入口">
@@ -59,11 +59,15 @@
       <p class="hero-intro">有些日子，想和你再过一遍。</p>
       <div class="hero-actions">
         <a class="pill-btn" id="hero-memory-btn" href="#photos">登录查看回忆 <span aria-hidden="true">🔒</span></a>
+        <a class="pill-btn pill-btn-soft hero-mailbox-btn" id="hero-mailbox-btn" href="easter-egg.html" hidden>
+          <span>💌 我们的信箱</span>
+          <span class="hero-unread-badge" id="hero-unread-badge" hidden></span>
+        </a>
       </div>
     </div>
     <div class="hero-portrait-pos">
       <div class="hero-portrait" id="hero-portrait" data-fade="0.6">
-        <img id="hero-img" data-src="img/hero.webp" alt="我们的合照" width="520" height="360" decoding="async">
+        <img id="hero-img" alt="我们的合照" width="520" height="360" decoding="async">
         <p class="portrait-caption">2026.04.21 <span>漂亮合照</span></p>
         <div class="hero-portrait-lock" id="hero-portrait-lock"><span class="lock-icon" aria-hidden="true">🔒</span><span>合照登录后解锁</span></div>
       </div>
@@ -79,6 +83,10 @@
       <h2 id="gallery-title">把我们的故事转到眼前</h2>
     </div>
 
+    <p class="offline-banner" id="gallery-offline-banner" role="status" hidden></p>
+
+    <div class="on-this-day" id="on-this-day" hidden></div>
+
     <div class="gallery-toolbar" id="gallery-toolbar" hidden>
       <div class="view-switch" role="group" aria-label="回忆浏览方式">
         <button id="view-orbit" type="button" aria-pressed="true" aria-controls="orbit-panel">转转照片球</button>
@@ -89,30 +97,40 @@
     </div>
 
     <div id="orbit-panel" hidden>
-    <div class="orbit-shell">
-      <div
-        class="memory-orbit"
-        id="memory-orbit"
-        role="region"
-        aria-label="可拖动的照片故事球"
-        tabindex="0"
-      >
-        <div class="orbit-stars" aria-hidden="true"></div>
-        <div class="orbit-stage" id="orbit-stage"></div>
-        <div class="orbit-focus" aria-hidden="true"></div>
-      </div>
+      <div class="orbit-shell">
+        <div
+          class="memory-orbit"
+          id="memory-orbit"
+          role="region"
+          aria-label="可拖动的照片故事球"
+          tabindex="0"
+        >
+          <div class="orbit-stars" aria-hidden="true"></div>
+          <div class="orbit-stage" id="orbit-stage"></div>
+          <div class="orbit-focus" aria-hidden="true"></div>
+        </div>
 
-      <div class="orbit-caption" aria-live="polite">
-        <span id="orbit-date">正在整理回忆…</span>
-        <strong id="orbit-title"></strong>
-        <span id="orbit-count"></span>
+        <div class="orbit-zoom-controls" aria-label="照片球缩放">
+          <button type="button" id="orbit-zoom-out" aria-label="缩小照片球" title="缩小">−</button>
+          <button type="button" id="orbit-zoom-reset" aria-label="重置照片球大小" title="重置大小">100%</button>
+          <button type="button" id="orbit-zoom-in" aria-label="放大照片球" title="放大">＋</button>
+        </div>
+
+        <div class="orbit-caption" aria-live="polite">
+          <span id="orbit-date">正在整理回忆…</span>
+          <strong id="orbit-title"></strong>
+          <span id="orbit-count"></span>
+        </div>
       </div>
     </div>
-    </div>
+
     <section class="timeline-panel" id="timeline-panel" aria-label="回忆时间轴" hidden>
       <div class="timeline-filter">
-        <p>每一段回忆，都有自己的位置。</p>
-        <label for="memory-month">月份 <select id="memory-month"><option value="all">全部月份</option></select></label>
+        <div class="timeline-years" id="timeline-years" role="group" aria-label="按年份筛选"></div>
+        <div class="timeline-search-row">
+          <input id="memory-search" class="timeline-search-input" type="search" maxlength="60" placeholder="搜索标题、故事或照片批注…" aria-label="搜索回忆">
+          <label for="memory-month">月份 <select id="memory-month"><option value="all">全部月份</option></select></label>
+        </div>
       </div>
       <div id="timeline-list" class="timeline-list"></div>
     </section>
@@ -135,12 +153,15 @@
       <button class="modal-close" id="modal-close" type="button" aria-label="关闭详情">×</button>
 
       <div class="detail-gallery">
-        <div class="detail-image-wrap">
+        <div class="detail-image-wrap" id="detail-image-wrap">
           <img id="detail-image" src="" alt="" decoding="async">
-          <button class="detail-original" id="detail-original" type="button" hidden>查看大图</button>
-          <button class="detail-remove-photo" id="detail-remove-photo" type="button" hidden>移除这张照片</button>
+          <video id="detail-video" class="detail-video" controls playsinline preload="metadata" hidden></video>
+          <button class="detail-original" id="detail-original" type="button" hidden>全屏放大</button>
+          <a class="detail-orig-download" id="detail-orig-download" download hidden>下载原片</a>
+          <button class="detail-remove-photo" id="detail-remove-photo" type="button" hidden>移除这张</button>
           <span class="detail-photo-count" id="detail-photo-count"></span>
         </div>
+        <p class="detail-photo-caption" id="detail-photo-caption" hidden></p>
         <div class="detail-controls">
           <button id="detail-prev" type="button" aria-label="上一张照片">‹</button>
           <div class="detail-thumbs" id="detail-thumbs" aria-label="这段回忆的全部照片"></div>
@@ -151,31 +172,64 @@
       <div class="detail-copy">
         <p class="detail-date" id="detail-date"></p>
         <h3 id="detail-title"></h3>
+
+        <section class="detail-story-section" id="detail-story-section">
+          <p class="perspective-label">这段回忆的故事</p>
+          <p class="detail-text detail-main-story" id="detail-story-body"></p>
+        </section>
+
         <section class="perspective-block" id="big-perspective-block">
-          <p class="perspective-label" id="big-perspective-label">大大布记得的</p>
-          <p class="detail-text" id="big-perspective-display"></p>
+          <div class="perspective-head">
+            <p class="perspective-label" id="big-perspective-label">大大布记得的</p>
+            <button class="perspective-edit-btn" id="big-perspective-edit" type="button" hidden>写下心声</button>
+          </div>
+          <p class="detail-text perspective-display" id="big-perspective-display"></p>
           <form class="perspective-form" id="big-perspective-form" hidden>
-            <label for="big-perspective-text">大大布记得的</label>
             <textarea id="big-perspective-text" rows="4" maxlength="2000" placeholder="那一天，你还记得什么？"></textarea>
-            <div class="perspective-save"><span id="big-perspective-status" role="status"></span></div>
+            <div class="perspective-save">
+              <button class="small-btn" type="submit">保存心声</button>
+              <button class="small-btn gallery-draft-btn" id="big-perspective-cancel" type="button">取消</button>
+              <span id="big-perspective-status" role="status"></span>
+            </div>
           </form>
         </section>
+
         <section class="perspective-block" id="little-perspective-block">
-          <p class="perspective-label" id="little-perspective-label">小小二记得的</p>
-          <p class="detail-text" id="little-perspective-display">还没有写下这一段回忆。</p>
+          <div class="perspective-head">
+            <p class="perspective-label" id="little-perspective-label">小小二记得的</p>
+            <button class="perspective-edit-btn" id="little-perspective-edit" type="button" hidden>写下心声</button>
+          </div>
+          <p class="detail-text perspective-display" id="little-perspective-display"></p>
           <form class="perspective-form" id="little-perspective-form" hidden>
-            <label for="little-perspective-text">小小二记得的</label>
             <textarea id="little-perspective-text" rows="4" maxlength="2000" placeholder="那一天，你还记得什么？"></textarea>
-            <div class="perspective-save"><span id="little-perspective-status" role="status"></span></div>
+            <div class="perspective-save">
+              <button class="small-btn" type="submit">保存心声</button>
+              <button class="small-btn gallery-draft-btn" id="little-perspective-cancel" type="button">取消</button>
+              <span id="little-perspective-status" role="status"></span>
+            </div>
           </form>
         </section>
+
         <div class="gallery-manage-actions" id="gallery-manage-actions" hidden>
-          <button class="small-btn" id="detail-edit-memory" type="button">修改回忆 / 添加照片</button>
+          <button class="small-btn" id="detail-edit-memory" type="button">编辑回忆 / 管理照片</button>
         </div>
         <p class="perspective-login" id="perspective-login"><button type="button" id="perspective-login-button">登录后查看和编辑回忆文字</button></p>
       </div>
     </article>
   </div>
+
+  <dialog class="memory-lightbox" id="memory-lightbox" aria-label="全屏查看照片">
+    <div class="lightbox-toolbar">
+      <button type="button" id="lightbox-prev" aria-label="上一张">‹</button>
+      <span id="lightbox-count"></span>
+      <button type="button" id="lightbox-next" aria-label="下一张">›</button>
+      <button type="button" id="lightbox-zoom" aria-label="切换缩放">放大 2×</button>
+      <button type="button" id="lightbox-close" aria-label="关闭全屏查看">关闭 ×</button>
+    </div>
+    <div class="lightbox-stage" id="lightbox-stage">
+      <img id="lightbox-img" alt="">
+    </div>
+  </dialog>
 
   <dialog class="gallery-editor" id="gallery-editor" aria-labelledby="gallery-editor-title">
     <button class="sync-close" id="gallery-editor-close" type="button" aria-label="关闭编辑窗口">×</button>
@@ -184,11 +238,15 @@
     <form id="gallery-editor-form">
       <label>日期 <input id="gallery-editor-date" type="date" required></label>
       <label>标题 <input id="gallery-editor-name" type="text" maxlength="80" required></label>
-      <label>这段回忆 <textarea id="gallery-editor-body" rows="5" maxlength="2000" placeholder="写下这一段的故事"></textarea></label>
-      <label>添加照片 <input id="gallery-editor-files" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
-      <p class="gallery-editor-hint" id="gallery-editor-file-hint">支持多选 JPG / PNG / WebP，单张不超过 10 MB。</p>
+      <label>这段回忆的故事 <textarea id="gallery-editor-body" rows="5" maxlength="2000" placeholder="写下这一段共同的故事（显示在时间线卡片与详情顶部）"></textarea></label>
+
+      <div class="gallery-existing-photos" id="gallery-existing-photos" hidden></div>
+
+      <label>添加照片或短视频 <input id="gallery-editor-files" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/webm,video/quicktime" multiple></label>
+      <p class="gallery-editor-hint" id="gallery-editor-file-hint">支持 JPG / PNG / WebP / HEIC 照片与 15 秒内 MP4 / WebM 短视频。</p>
+      <label class="gallery-checkbox-row"><input id="gallery-keep-original" type="checkbox"> <span>同时归档手机原片（额外保留未压缩原图与拍摄信息）</span></label>
       <p class="gallery-editor-file-status" id="gallery-editor-file-status" role="status"></p>
-      <div class="gallery-editor-previews" id="gallery-editor-previews" aria-label="待上传照片" hidden></div>
+      <div class="gallery-editor-previews" id="gallery-editor-previews" aria-label="待上传文件" hidden></div>
       <div class="gallery-hidden-photos" id="gallery-hidden-photos" hidden></div>
       <div class="gallery-editor-actions">
         <button class="small-btn" id="gallery-editor-submit" type="submit">保存并同步</button>
@@ -197,22 +255,22 @@
       </div>
     </form>
     <div class="gallery-editor-danger-group" id="gallery-editor-danger-group">
-      <button class="small-btn gallery-danger" id="detail-delete-memory" type="button" hidden>移出整段回忆</button>
-      <button class="small-btn gallery-purge-btn" id="detail-purge-memory" type="button" hidden>彻底删除回忆</button>
+      <button class="small-btn gallery-danger" id="detail-delete-memory" type="button" hidden>暂时隐藏回忆</button>
+      <button class="small-btn gallery-purge-btn" id="detail-purge-memory" type="button" hidden>移入回收站（保留 30 天）</button>
     </div>
     <div class="gallery-hidden-entries" id="gallery-hidden-entries" hidden></div>
+    <div class="gallery-recycle-bin" id="gallery-recycle-bin" hidden></div>
   </dialog>
 
   <a class="egg-footer" href="easter-egg.html" title="嘘…" aria-label="彩蛋页入口">🐣</a>
 
-
   <div id="hearts" aria-hidden="true"></div>
 
-  <script src="js/gate.js?v=922eb06e"></script>
+  <script src="js/gate.js?v=53bd2e8e"></script>
   <script src="js/vendor/supabase-2.118.0.min.js?v=31c3a326"></script>
-  <script src="js/sync.js?v=81b3af8c"></script>
-  <script src="js/gallery-editor.js?v=5fc10157"></script>
-  <script src="js/app.js?v=1143653a"></script>
+  <script src="js/sync.js?v=d4b22d25"></script>
+  <script src="js/gallery-editor.js?v=9283ba49"></script>
+  <script src="js/app.js?v=8e333ccf"></script>
   <script src="js/pwa.js?v=02992e3f"></script>
 </body>
 </html>

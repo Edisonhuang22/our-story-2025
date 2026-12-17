@@ -1,6 +1,6 @@
 'use strict';
 
-/* ---------- 地图会合入口 ---------- */
+/* ---------- 地图会合入口（支持已登录/已通关冷启动免重玩 + 菜单随时重温） ---------- */
 (function initMapGate() {
   var gate = document.getElementById('gate');
   var stage = document.getElementById('china-stage');
@@ -11,11 +11,6 @@
   var target = { x: 0.758, y: 0.719 };
   var complete = false;
   var activePerson = null;
-  // 三个"已通关"标记原来语义重复、读写不一致（story-map-complete / unlocked / story-gate-complete），
-  // 改一处很容易漏。现在只保留两个，含义固定：
-  //   SESSION_KEY —— 本次浏览已经过了会合门（两个页面共用，关掉标签页就重来）
-  //   EVER_KEY    —— 曾经通过过（跨会话，彩蛋页据此直接放行）
-  // LEGACY_KEY 是旧版密码门留下的标记，只在读到的时候迁移一次。
   var SESSION_KEY = 'story-map-complete';
   var EVER_KEY = 'story-gate-complete';
   var LEGACY_KEY = 'unlocked';
@@ -23,6 +18,19 @@
     createPerson('gate-girl', '小小二学妹', 0.493, 0.791, -0.045),
     createPerson('gate-boy', '大大布学长', 0.835, 0.77, 0.045)
   ];
+
+  function hasSavedSupabaseSession() {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && /^sb-.*-auth-token$/.test(k)) {
+          var v = localStorage.getItem(k);
+          if (v && v.indexOf('access_token') !== -1) return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
 
   var already = false;
   try { already = sessionStorage.getItem(SESSION_KEY) === '1'; } catch (e) {}
@@ -34,17 +42,24 @@
       sessionStorage.removeItem(LEGACY_KEY);
     }
   } catch (e) {}
-  if (location.pathname.endsWith('/easter-egg.html')) {
-    try { already = already || localStorage.getItem(EVER_KEY) === '1'; } catch (e) {}
+  // 已通关过一次或当前设备仍处于登录会话时，PWA / Android 冷启动直接放行，避免每次打开被迫重拖
+  try {
+    if (localStorage.getItem(EVER_KEY) === '1' || hasSavedSupabaseSession()) {
+      already = true;
+      try { sessionStorage.setItem(SESSION_KEY, '1'); } catch (e) {}
+    }
+  } catch (e) {}
+
+  function getBackgroundElements() {
+    return document.querySelectorAll('body > header, body > main, body > .egg-footer, body > .memory-modal');
   }
-  var background = document.querySelectorAll('body > header, body > main, body > .egg-footer, body > .memory-modal');
 
   function setGateOpen(open) {
     gate.classList.toggle('is-visible', open);
     gate.setAttribute('aria-hidden', String(!open));
     gate.inert = !open;
     document.body.classList.toggle('gate-open', open);
-    background.forEach(function (el) { el.inert = open; });
+    getBackgroundElements().forEach(function (el) { el.inert = open; });
   }
   setGateOpen(!already);
 
@@ -119,6 +134,29 @@
     }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 850);
   }
 
+  function replayGate() {
+    complete = false;
+    activePerson = null;
+    gate.classList.remove('is-complete');
+    stage.classList.remove('has-arrival');
+    destination.classList.remove('is-near');
+    status.textContent = '把他们都拖到江西';
+    setGateOpen(true);
+    requestAnimationFrame(function () {
+      people.forEach(function (person) {
+        if (!person.el) return;
+        person.arrived = false;
+        person.pointerId = null;
+        person.el.classList.remove('is-arrived');
+        person.el.classList.remove('is-dragging');
+        person.el.setAttribute('aria-label', person.label + '，拖动到江西');
+        setPosition(person, person.originX, person.originY);
+      });
+      if (people[0] && people[0].el) people[0].el.focus({ preventScroll: true });
+    });
+  }
+  window.storyReplayGate = replayGate;
+
   function startDrag(person, e) {
     if (complete || person.arrived || !e.isPrimary || (e.button !== undefined && e.button !== 0)) return;
     var stageRect = stage.getBoundingClientRect();
@@ -181,8 +219,12 @@
     person.el.addEventListener('keydown', function (e) { handleKeyboard(person, e); });
   });
 
-  if (!already) people[0].el.focus({ preventScroll: true });
+  if (!already && people[0] && people[0].el) people[0].el.focus({ preventScroll: true });
   gate.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && already) {
+      setGateOpen(false);
+      return;
+    }
     if (e.key !== 'Tab') return;
     e.preventDefault();
     var next = document.activeElement === people[0].el ? people[1] : people[0];

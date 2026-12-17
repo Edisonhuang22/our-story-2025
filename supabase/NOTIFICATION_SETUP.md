@@ -9,7 +9,7 @@
 
 > 说明：因为是小窝发信信使，**只需要大大布开通一次**发信权限，即可作为小窝信使同时给双方发送通知，小小二完全不需要做任何配置！
 
-1. 电脑浏览器打开 [QQ 邮箱网页版](https://mail.qq.com/) 并登录大大布账号（`484784621@qq.com`）。
+1. 电脑浏览器打开 [QQ 邮箱网页版](https://mail.qq.com/) 并登录大大布的发信 QQ 邮箱账号。
 2. 点击页面左上角（或右上角头像旁边）的 **设置**。
 3. 切换到 **账户** 标签页。
 4. 向下滚动找到 **POP3/IMAP/SMTP/Exchange/CardDAV/CalDAV服务**：
@@ -36,9 +36,11 @@
 2. 点击 **Add new secret**：
    - **Name**: `SMTP_PASS`
    - **Value**: 填写在步骤一获取的 16 位 QQ 邮箱授权码
-3. （可选检查）如果默认使用大大布邮箱发信，无需额外配置；如需特别指定，可再添加一个 Secret：
-   - **Name**: `SMTP_USER`
-   - **Value**: `484784621@qq.com`
+3. 配置双方邮箱与 Webhook 鉴权密钥（推荐在 Secrets 中设置，云函数也会自动回退读取数据库 `private_config` 私有配置表，避免在代码仓硬编码邮箱）：
+   - `SMTP_USER`: 发信人的 QQ 邮箱地址
+   - `MEMBER_BIG_EMAIL`: 大大布的接收邮箱（可选，未设时自动读 `private_config.story_members`）
+   - `MEMBER_LITTLE_EMAIL`: 小小二的接收邮箱（可选，未设时自动读 `private_config.story_members`）
+   - `WEBHOOK_SECRET`: 数据库触发器与云函数配对的 `x-webhook-secret` 密钥（未设时自动校验 `private_config.webhook_secrets`）
 
 ---
 

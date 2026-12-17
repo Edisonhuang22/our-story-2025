@@ -1,9 +1,12 @@
 'use strict';
 
-/* ---------- Hero 载入淡入 ---------- */
+/* ---------- Hero 载入淡入与顶部操作 ---------- */
 document.body.classList.add('loaded');
 
 var heroMemoryBtn = document.getElementById('hero-memory-btn') || document.querySelector('.pill-btn[href="#photos"]');
+var heroMailboxBtn = document.getElementById('hero-mailbox-btn');
+var heroUnreadBadge = document.getElementById('hero-unread-badge');
+
 if (heroMemoryBtn) {
   heroMemoryBtn.addEventListener('click', function (event) {
     event.preventDefault();
@@ -17,6 +20,14 @@ if (heroMemoryBtn) {
     });
   });
 }
+
+window.addEventListener('story-unread-letters', function (event) {
+  var count = (event && event.detail && event.detail.count) || 0;
+  if (heroUnreadBadge) {
+    heroUnreadBadge.hidden = count <= 0;
+    heroUnreadBadge.textContent = count + ' 封新信';
+  }
+});
 
 var heroPortraitEl = document.getElementById('hero-portrait');
 if (heroPortraitEl) {
@@ -51,8 +62,17 @@ if (memoryLockedLoginBtn) {
   });
 })();
 
-/* ---------- 当前位置（视图 / 月份 / 照片球角度） ---------- */
-var memoryVisit = { view: 'orbit', month: 'all', scrollY: 0, yaw: -0.48, pitch: -0.08 };
+/* ---------- 当前浏览状态（视图 / 年月 / 搜索 / 照片球角度与缩放） ---------- */
+var memoryVisit = {
+  view: 'orbit',
+  year: 'all',
+  month: 'all',
+  query: '',
+  scrollY: 0,
+  yaw: -0.48,
+  pitch: -0.08,
+  zoom: 1
+};
 
 /* ---------- 照片故事球 ---------- */
 var orbitEl = document.getElementById('memory-orbit');
@@ -61,9 +81,10 @@ var orbitDate = document.getElementById('orbit-date');
 var orbitTitle = document.getElementById('orbit-title');
 var orbitCount = document.getElementById('orbit-count');
 var galleryError = document.getElementById('gallery-error');
+var offlineBanner = document.getElementById('gallery-offline-banner');
+var onThisDayBox = document.getElementById('on-this-day');
 var orbitProfile = getOrbitProfile();
 
-// 签名链接缺失时用它占位，避免 <img src=""> 再去请求一次当前页面
 var EMPTY_PHOTO = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 window.addEventListener('story-sign-error', function (event) {
@@ -83,21 +104,22 @@ function getOrbitProfile() {
   var lowPower = (memory > 0 && memory <= 4) || (cores > 0 && cores <= 4) || saveData;
 
   if (touchDevice && lowPower) {
-    return { name: 'touch-lite', maxNodes: 34, visibilityThreshold: -0.25, reducedEffects: true };
+    return { name: 'touch-lite', maxNodes: 36, visibilityThreshold: -0.25, reducedEffects: true };
   }
   if (touchDevice) {
-    return { name: 'touch', maxNodes: 46, visibilityThreshold: -0.38, reducedEffects: true };
+    return { name: 'touch', maxNodes: 52, visibilityThreshold: -0.38, reducedEffects: true };
   }
   if (lowPower) {
-    return { name: 'balanced', maxNodes: 64, visibilityThreshold: -0.45, reducedEffects: true };
+    return { name: 'balanced', maxNodes: 72, visibilityThreshold: -0.45, reducedEffects: true };
   }
-  return { name: 'desktop-single', maxNodes: Infinity, onePhotoPerStory: true, visibilityThreshold: -0.56, reducedEffects: false };
+  // 桌面端放开每段回忆仅 1 张的限制，充分呈现多图回忆并支持缩放调节密度
+  return { name: 'desktop-full', maxNodes: 110, onePhotoPerStory: false, visibilityThreshold: -0.56, reducedEffects: false };
 }
 
 function selectOrbitPhotos(stories, maxNodes, onePhotoPerStory) {
   if (onePhotoPerStory) {
     var firstPhotos = Object.create(null);
-    stories.forEach(function (story, storyIndex) {
+    stories.forEach(function (_story, storyIndex) {
       firstPhotos[storyIndex + ':0'] = true;
     });
     return firstPhotos;
@@ -115,7 +137,7 @@ function selectOrbitPhotos(stories, maxNodes, onePhotoPerStory) {
   });
 
   var remaining = Math.max(0, maxNodes - stories.length);
-  for (var i = 0; i < remaining; i++) {
+  for (var i = 0; i < remaining && extras.length > 0; i++) {
     selected[extras[Math.floor(i * extras.length / remaining)]] = true;
   }
   return selected;
@@ -129,6 +151,18 @@ var galleryToolbar = document.getElementById('gallery-toolbar');
 var orbitPanel = document.getElementById('orbit-panel');
 var timelinePanel = document.getElementById('timeline-panel');
 var linkedMemory = new URLSearchParams(location.search).get('memory');
+
+function syncUrlMemoryParam(folder) {
+  try {
+    var url = new URL(location.href);
+    if (folder) {
+      url.searchParams.set('memory', folder);
+    } else {
+      url.searchParams.delete('memory');
+    }
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  } catch (e) {}
+}
 
 function buildStoriesFromGallery(data) {
   if (!data || !data.entries) return [];
@@ -144,25 +178,31 @@ function buildStoriesFromGallery(data) {
     if (!photosByFolder[row.folder]) photosByFolder[row.folder] = [];
     var rawSrc = row.storage_path ? window.storySync.galleryPhotoUrl(row.storage_path) : (row.static_src || '');
     var rawThumb = row.thumb_path ? window.storySync.galleryPhotoUrl(row.thumb_path) : rawSrc;
-    // 私有桶没有可用签名时拿不到 URL，用占位图兜底，避免生成必然 403 的链接
+    var origSrc = row.orig_path ? window.storySync.galleryPhotoUrl(row.orig_path) : '';
     var src = rawSrc || EMPTY_PHOTO;
-    var thumb = rawThumb || src;
+    var thumb = rawThumb || (row.media_type === 'video' ? EMPTY_PHOTO : src);
 
     photosByFolder[row.folder].push({
       src: src,
       thumb: thumb,
       card: thumb,
+      origSrc: origSrc,
+      mediaType: row.media_type || 'image',
+      sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
+      caption: row.caption || '',
       uploadId: row.id,
       staticSrc: row.static_src || '',
       storagePath: row.storage_path,
       thumbPath: row.thumb_path,
+      origPath: row.orig_path || null,
       createdAt: row.created_at
     });
   });
 
-  // 同一回忆内的照片严格排序（历史照片按序号 1, 2, ...；新上传照片按时间排序）
+  // 按 sort_order 升序（第 1 张即为封面），相同时兼容历史编号与上传时间
   Object.keys(photosByFolder).forEach(function (f) {
     photosByFolder[f].sort(function (a, b) {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
       var aNum = a.storagePath && a.storagePath.match(/\/legacy\/[^/]+\/(\d+)\.webp$/);
       var bNum = b.storagePath && b.storagePath.match(/\/legacy\/[^/]+\/(\d+)\.webp$/);
       if (aNum && bNum) return Number(aNum[1]) - Number(bNum[1]);
@@ -183,14 +223,19 @@ function buildStoriesFromGallery(data) {
         date: dateFormatted,
         text: role ? entry.body || '' : '',
         author: entry.author || '大大布',
-        memoryDate: entry.memory_date
+        memoryDate: entry.memory_date,
+        updatedAt: entry.updated_at || null,
+        deletedAt: entry.deleted_at || null
       },
       photos: photos,
-      hidden: entry.hidden
+      hidden: entry.hidden,
+      deletedAt: entry.deleted_at || null
     };
   });
 
-  result = result.filter(function (story) { return !story.hidden && story.photos.length > 0; });
+  result = result.filter(function (story) {
+    return !story.hidden && !story.deletedAt && story.photos.length > 0;
+  });
   result.sort(function (a, b) {
     var left = (a.event.memoryDate || a.event.folder).split(/[-.]/).map(Number);
     var right = (b.event.memoryDate || b.event.folder).split(/[-.]/).map(Number);
@@ -201,14 +246,11 @@ function buildStoriesFromGallery(data) {
 
 function updateGalleryAuthState(role) {
   var heroImg = document.getElementById('hero-img');
-  if (heroImg) {
-    if (role) {
-      if (!heroImg.src || heroImg.src.indexOf('hero.webp') === -1) {
-        heroImg.src = heroImg.dataset.src || 'img/hero.webp';
-      }
-    } else {
-      heroImg.removeAttribute('src');
-    }
+  if (heroImg && !role) {
+    heroImg.removeAttribute('src');
+  }
+  if (heroMailboxBtn) {
+    heroMailboxBtn.hidden = !role;
   }
   if (heroMemoryBtn) {
     heroMemoryBtn.innerHTML = role ? '打开我们的回忆 <span aria-hidden="true">↓</span>' : '登录查看回忆 <span aria-hidden="true">🔒</span>';
@@ -216,6 +258,8 @@ function updateGalleryAuthState(role) {
   if (memoryLocked) memoryLocked.hidden = Boolean(role);
   if (galleryToolbar) galleryToolbar.hidden = !role;
   if (!role) {
+    if (offlineBanner) offlineBanner.hidden = true;
+    if (onThisDayBox) onThisDayBox.hidden = true;
     if (orbitPanel) orbitPanel.hidden = true;
     if (timelinePanel) timelinePanel.hidden = true;
     if (window.closeMemoryModal) window.closeMemoryModal();
@@ -232,8 +276,70 @@ function updateGalleryAuthState(role) {
   }
 }
 
-// 保存/删除之后不再整页刷新：重新拉一次数据就地重绘，
-// 滚动位置、打开着的详情弹窗、正在看的那张照片都保留下来。
+function renderOnThisDay(activeStories) {
+  if (!onThisDayBox) return;
+  var role = window.storySync && window.storySync.getRole();
+  if (!role || !activeStories || !activeStories.length) {
+    onThisDayBox.hidden = true;
+    onThisDayBox.replaceChildren();
+    return;
+  }
+  var now = new Date();
+  var curYear = now.getFullYear();
+  var curMonth = now.getMonth() + 1;
+  var curDay = now.getDate();
+
+  var matched = [];
+  activeStories.forEach(function (story, idx) {
+    var parts = (story.event.memoryDate || story.event.folder).split(/[-.]/).map(Number);
+    if (parts.length >= 3 && parts[1] === curMonth && parts[2] === curDay && parts[0] < curYear) {
+      matched.push({ story: story, index: idx, yearsAgo: curYear - parts[0] });
+    }
+  });
+
+  onThisDayBox.replaceChildren();
+  if (!matched.length) {
+    onThisDayBox.hidden = true;
+    return;
+  }
+
+  onThisDayBox.hidden = false;
+  matched.forEach(function (item) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'on-this-day-card';
+    var thumbImg = document.createElement('img');
+    thumbImg.src = item.story.photos[0].thumb || item.story.photos[0].src;
+    thumbImg.alt = '';
+    thumbImg.loading = 'lazy';
+    var copy = document.createElement('span');
+    copy.className = 'on-this-day-copy';
+    var kicker = document.createElement('small');
+    kicker.textContent = '✨ 那年今日 · ' + item.yearsAgo + ' 年前的今天';
+    var heading = document.createElement('strong');
+    heading.textContent = item.story.event.date + ' · ' + item.story.event.title;
+    var action = document.createElement('em');
+    action.textContent = '点开重温 →';
+    copy.append(kicker, heading, action);
+    btn.append(thumbImg, copy);
+    btn.addEventListener('click', function () {
+      openMemory(item.index, 0, btn);
+    });
+    onThisDayBox.appendChild(btn);
+  });
+}
+
+async function loadPrivateHeroImage(currentGallery) {
+  var heroImg = document.getElementById('hero-img');
+  if (!heroImg || !window.storySync || !window.storySync.getRole()) return;
+  if (typeof window.storySync.getHeroPhotoUrl === 'function') {
+    var url = await window.storySync.getHeroPhotoUrl(currentGallery);
+    if (url && window.storySync.getRole()) {
+      heroImg.src = url;
+    }
+  }
+}
+
 async function refreshGallery() {
   var requestId = ++textLoadId;
   var role = window.storySync && window.storySync.getRole ? window.storySync.getRole() : null;
@@ -248,11 +354,23 @@ async function refreshGallery() {
   try {
     gallery = await window.storySync.loadGallery();
     if (requestId !== textLoadId || !window.storySync.getRole()) return;
+
+    if (offlineBanner) {
+      if (gallery.offlineCache) {
+        offlineBanner.hidden = false;
+        offlineBanner.textContent = '当前处于离线浏览模式：已展示上次登录缓存的回忆文字与已缓存图片，联网后将自动刷新。';
+      } else {
+        offlineBanner.hidden = true;
+        offlineBanner.textContent = '';
+      }
+    }
+
+    loadPrivateHeroImage(gallery);
     stories = buildStoriesFromGallery(gallery);
+    renderOnThisDay(stories);
     renderOrbit(stories);
     initMemoryViews(stories);
     initMemoryModal(stories);
-    // 编辑器只初始化一次：重复调用只更新数据，不会叠加监听（见 gallery-editor.js 的 ready 守卫）
     if (window.initGalleryEditor) window.initGalleryEditor(stories, gallery);
     window.dispatchEvent(new Event('story-gallery-text-change'));
     if (linkedMemory) {
@@ -260,8 +378,8 @@ async function refreshGallery() {
       if (linkedIndex >= 0) {
         document.getElementById('photos').scrollIntoView();
         openMemory(linkedIndex, 0, orbitEl);
-        linkedMemory = null;
       }
+      linkedMemory = null;
     }
   } catch (error) {
     galleryError.textContent = '回忆读取失败：' + (error.message || '请刷新重试');
@@ -269,10 +387,12 @@ async function refreshGallery() {
 }
 window.storyRefreshGallery = refreshGallery;
 
+var realtimeTimer = 0;
+var pendingRealtimeRefresh = false;
+
 if (window.storySync && window.storySync.onAuthChange) {
   window.storySync.onAuthChange(async function (_user, role) {
     updateGalleryAuthState(role);
-    // 换账号或退出时先把正文清空，避免前一个账号的文字残留在页面上
     stories.forEach(function (story) { story.event.text = ''; });
     if (gallery.entries) gallery.entries.forEach(function (entry) { delete entry.body; });
     window.dispatchEvent(new Event('story-gallery-text-change'));
@@ -284,10 +404,37 @@ if (window.storySync && window.storySync.onAuthChange) {
     }
     await refreshGallery();
   });
+
+  if (typeof window.storySync.onGalleryChange === 'function') {
+    window.storySync.onGalleryChange(function () {
+      if (!window.storySync.getRole()) return;
+      var editorDialog = document.getElementById('gallery-editor');
+      if (editorDialog && editorDialog.open) {
+        pendingRealtimeRefresh = true;
+        return;
+      }
+      clearTimeout(realtimeTimer);
+      realtimeTimer = setTimeout(function () {
+        refreshGallery();
+      }, 500);
+    });
+  }
 } else {
   galleryError.textContent = '同步服务没有加载成功，请刷新页面重试。';
 }
 
+(function watchEditorCloseForRealtime() {
+  var editorDialog = document.getElementById('gallery-editor');
+  if (!editorDialog) return;
+  editorDialog.addEventListener('close', function () {
+    if (pendingRealtimeRefresh && window.storySync && window.storySync.getRole()) {
+      pendingRealtimeRefresh = false;
+      refreshGallery();
+    }
+  });
+})();
+
+/* ---------- 时间轴、年份导航与搜索 ---------- */
 var viewsInitialized = false;
 function initMemoryViews(stories) {
   var orbitPanel = document.getElementById('orbit-panel');
@@ -295,18 +442,40 @@ function initMemoryViews(stories) {
   var orbitButton = document.getElementById('view-orbit');
   var timelineButton = document.getElementById('view-timeline');
   var monthSelect = document.getElementById('memory-month');
+  var yearsContainer = document.getElementById('timeline-years');
+  var searchInput = document.getElementById('memory-search');
   var timeline = document.getElementById('timeline-list');
   var summary = document.getElementById('gallery-summary');
+  var years = [];
   var months = [];
 
-  function monthOf(story) { return (story.event.memoryDate || story.event.folder).split(/[-.]/).slice(0, 2).map(Number).join('.'); }
+  function partsOf(story) {
+    return (story.event.memoryDate || story.event.folder).split(/[-.]/).map(Number);
+  }
+  function yearOf(story) { return String(partsOf(story)[0]); }
+  function monthOf(story) { var p = partsOf(story); return p[0] + '.' + p[1]; }
   function monthLabel(month) { var parts = month.split('.'); return parts[0] + ' 年 ' + parts[1] + ' 月'; }
   function makeText(tag, className, text) {
     var el = document.createElement(tag);
-    el.className = className;
+    if (className) el.className = className;
     el.textContent = text;
     return el;
   }
+
+  function matchesFilters(story) {
+    if (memoryVisit.year !== 'all' && yearOf(story) !== memoryVisit.year) return false;
+    if (memoryVisit.month !== 'all' && monthOf(story) !== memoryVisit.month) return false;
+    var q = (memoryVisit.query || '').trim().toLowerCase();
+    if (!q) return true;
+    var haystack = [
+      story.event.title || '',
+      story.event.date || '',
+      story.event.folder || '',
+      story.event.text || ''
+    ].concat(story.photos.map(function (p) { return p.caption || ''; })).join(' ').toLowerCase();
+    return haystack.indexOf(q) !== -1;
+  }
+
   function makeCard(story, index) {
     var button = document.createElement('button');
     button.type = 'button';
@@ -314,6 +483,7 @@ function initMemoryViews(stories) {
     button.dataset.storyIndex = String(index);
     button.setAttribute('aria-label', story.event.date + '，' + story.event.title + '，查看回忆');
     var photo = story.photos[0];
+    var mediaWrap = makeText('span', 'memory-card-media', '');
     var image = document.createElement('img');
     image.src = photo.thumb || photo.src;
     image.alt = '';
@@ -322,61 +492,129 @@ function initMemoryViews(stories) {
     image.loading = 'lazy';
     image.decoding = 'async';
     image.onerror = function () {
-      if (photo.src && image.src !== photo.src) image.src = photo.src;
+      if (photo.src && image.src !== photo.src && photo.mediaType !== 'video') image.src = photo.src;
     };
-    button.appendChild(image);
+    mediaWrap.appendChild(image);
+    if (story.photos.some(function (p) { return p.mediaType === 'video'; })) {
+      mediaWrap.appendChild(makeText('span', 'memory-card-video-badge', '▶ 动态'));
+    }
+    button.appendChild(mediaWrap);
+
     var copy = makeText('span', 'memory-card-copy', '');
     copy.appendChild(makeText('span', 'memory-card-date', story.event.date));
     copy.appendChild(makeText('strong', '', story.event.title));
-    copy.appendChild(makeText('span', 'memory-card-excerpt', window.storySync.getRole() ? story.event.text : '登录后查看回忆文字'));
+    copy.appendChild(makeText('span', 'memory-card-excerpt', window.storySync.getRole() ? (story.event.text || photo.caption || '') : '登录后查看回忆文字'));
     var meta = makeText('span', 'memory-card-meta', '');
-    meta.appendChild(makeText('span', '', story.photos.length + ' 张照片'));
+    var videoCount = story.photos.filter(function (p) { return p.mediaType === 'video'; }).length;
+    var photoOnlyCount = story.photos.length - videoCount;
+    var countLabel = videoCount
+      ? (photoOnlyCount ? photoOnlyCount + ' 张照片 · ' + videoCount + ' 段视频' : videoCount + ' 段短视频')
+      : (story.photos.length + ' 张照片');
+    meta.appendChild(makeText('span', '', countLabel));
     meta.appendChild(makeText('span', '', '打开回忆 ↗'));
     copy.appendChild(meta);
     button.appendChild(copy);
     button.addEventListener('click', function () { openMemory(index, 0, button); });
     return button;
   }
+
   stories.forEach(function (story) {
-    var month = monthOf(story);
-    if (months.indexOf(month) === -1) months.push(month);
+    var y = yearOf(story);
+    var m = monthOf(story);
+    if (years.indexOf(y) === -1) years.push(y);
+    if (months.indexOf(m) === -1) months.push(m);
   });
 
-  // 重置并重新生成月份选项（避免重复 append）
-  monthSelect.replaceChildren();
-  var defaultOpt = document.createElement('option');
-  defaultOpt.value = 'all';
-  defaultOpt.textContent = '全部月份';
-  monthSelect.appendChild(defaultOpt);
-  months.forEach(function (month) {
-    var option = document.createElement('option');
-    option.value = month;
-    option.textContent = monthLabel(month);
-    monthSelect.appendChild(option);
-  });
-  monthSelect.value = months.indexOf(memoryVisit.month) !== -1 ? memoryVisit.month : 'all';
+  if (memoryVisit.year !== 'all' && years.indexOf(memoryVisit.year) === -1) {
+    memoryVisit.year = 'all';
+  }
+
+  function rebuildYearButtons() {
+    if (!yearsContainer) return;
+    yearsContainer.replaceChildren();
+    var allList = ['all'].concat(years);
+    allList.forEach(function (yr) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'year-pill';
+      btn.textContent = yr === 'all' ? '全部年份' : (yr + ' 年');
+      btn.setAttribute('aria-pressed', String(memoryVisit.year === yr));
+      btn.addEventListener('click', function () {
+        memoryVisit.year = yr;
+        if (yr !== 'all' && memoryVisit.month !== 'all' && memoryVisit.month.indexOf(yr + '.') !== 0) {
+          memoryVisit.month = 'all';
+        }
+        rebuildYearButtons();
+        rebuildMonthOptions();
+        renderTimeline();
+        updateSummary();
+      });
+      yearsContainer.appendChild(btn);
+    });
+  }
+
+  function rebuildMonthOptions() {
+    monthSelect.replaceChildren();
+    var defaultOpt = document.createElement('option');
+    defaultOpt.value = 'all';
+    defaultOpt.textContent = '全部月份';
+    monthSelect.appendChild(defaultOpt);
+    var visibleMonths = months.filter(function (m) {
+      return memoryVisit.year === 'all' || m.indexOf(memoryVisit.year + '.') === 0;
+    });
+    visibleMonths.forEach(function (month) {
+      var option = document.createElement('option');
+      option.value = month;
+      option.textContent = monthLabel(month);
+      monthSelect.appendChild(option);
+    });
+    monthSelect.value = visibleMonths.indexOf(memoryVisit.month) !== -1 ? memoryVisit.month : 'all';
+    memoryVisit.month = monthSelect.value;
+  }
+
+  rebuildYearButtons();
+  rebuildMonthOptions();
+  if (searchInput && searchInput.value !== memoryVisit.query) {
+    searchInput.value = memoryVisit.query;
+  }
 
   function renderTimeline() {
     timeline.replaceChildren();
     if (!window.storySync || !window.storySync.getRole()) return;
+    var renderedSections = 0;
     months.forEach(function (month) {
+      if (memoryVisit.year !== 'all' && month.indexOf(memoryVisit.year + '.') !== 0) return;
       if (monthSelect.value !== 'all' && monthSelect.value !== month) return;
+      var matchedIndices = [];
+      stories.forEach(function (story, index) {
+        if (monthOf(story) === month && matchesFilters(story)) {
+          matchedIndices.push(index);
+        }
+      });
+      if (!matchedIndices.length) return;
       var section = document.createElement('section');
       section.className = 'timeline-month';
       section.appendChild(makeText('h3', '', monthLabel(month)));
       var entries = makeText('div', 'timeline-entries', '');
-      stories.forEach(function (story, index) {
-        if (monthOf(story) === month) entries.appendChild(makeCard(story, index));
+      matchedIndices.forEach(function (idx) {
+        entries.appendChild(makeCard(stories[idx], idx));
       });
       section.appendChild(entries);
       timeline.appendChild(section);
+      renderedSections++;
     });
+
+    if (renderedSections === 0 && stories.length > 0) {
+      timeline.appendChild(makeText('p', 'timeline-empty', '没有找到匹配的回忆，试试换个关键词或切换年份吧。'));
+    }
   }
+
   function updateSummary() {
-    var shown = stories.filter(function (story) { return memoryVisit.view === 'orbit' || monthSelect.value === 'all' || monthOf(story) === monthSelect.value; });
+    var shown = memoryVisit.view === 'orbit' ? stories : stories.filter(matchesFilters);
     var count = shown.reduce(function (sum, story) { return sum + story.photos.length; }, 0);
-    summary.textContent = shown.length + ' 段回忆 · ' + count + ' 张照片';
+    summary.textContent = shown.length + ' 段回忆 · ' + count + ' 张影像';
   }
+
   function setView(view) {
     var role = window.storySync && window.storySync.getRole();
     memoryVisit.view = view;
@@ -397,7 +635,16 @@ function initMemoryViews(stories) {
       renderTimeline();
       updateSummary();
     });
-    window.addEventListener('story-gallery-text-change', renderTimeline);
+    if (searchInput) {
+      searchInput.addEventListener('input', function () {
+        memoryVisit.query = searchInput.value;
+        renderTimeline();
+        updateSummary();
+      });
+    }
+    window.addEventListener('story-gallery-text-change', function () {
+      if (memoryVisit.view === 'timeline') renderTimeline();
+    });
   }
   setView(memoryVisit.view === 'timeline' ? 'timeline' : 'orbit');
 }
@@ -438,8 +685,6 @@ var orbitTeardown = null;
 var orbitResume = null;
 
 function renderOrbit(stories) {
-  // 每次重绘前先拆掉上一轮的动画循环、观察器和事件监听：
-  // 登录态变化 / token 刷新都会再次调用本函数，不清理会累积出多套 rAF 与重复节点。
   if (orbitTeardown) {
     orbitTeardown();
     orbitTeardown = null;
@@ -477,8 +722,8 @@ function renderOrbit(stories) {
       ]);
 
       var tiltRad = ((((photoIndex * 7 + storyIndex * 3) % 13) - 6) * Math.PI) / 180;
-      var thumbUrl = photo.thumb || photo.src;
-      var fallbackUrl = photo.src && photo.src !== thumbUrl ? photo.src : '';
+      var thumbUrl = photo.thumb || (photo.mediaType !== 'video' ? photo.src : '');
+      var fallbackUrl = photo.mediaType !== 'video' && photo.src && photo.src !== thumbUrl ? photo.src : '';
 
       nodes.push({
         vector: vector,
@@ -490,6 +735,7 @@ function renderOrbit(stories) {
         sinTilt: Math.sin(tiltRad),
         thumbUrl: thumbUrl && thumbUrl !== EMPTY_PHOTO ? thumbUrl : '',
         fallbackUrl: fallbackUrl && fallbackUrl !== EMPTY_PHOTO ? fallbackUrl : '',
+        isVideo: photo.mediaType === 'video',
         sprite: null,
         loadStarted: false,
         z: -1,
@@ -519,7 +765,13 @@ function renderOrbit(stories) {
 
   orbitEl.classList.add('is-ready');
 
-  var state = { yaw: memoryVisit.yaw, pitch: memoryVisit.pitch, vx: 0, vy: 0 };
+  var state = {
+    yaw: memoryVisit.yaw,
+    pitch: memoryVisit.pitch,
+    zoom: Math.max(0.7, Math.min(1.68, memoryVisit.zoom || 1)),
+    vx: 0,
+    vy: 0
+  };
   var drag = {
     active: false,
     moved: false,
@@ -531,6 +783,31 @@ function renderOrbit(stories) {
     lastMoveTime: 0,
     pointerId: null
   };
+  var activePointers = new Map();
+  var pinchStartDist = 0;
+  var pinchStartZoom = 1;
+
+  var zoomInBtn = document.getElementById('orbit-zoom-in');
+  var zoomOutBtn = document.getElementById('orbit-zoom-out');
+  var zoomResetBtn = document.getElementById('orbit-zoom-reset');
+
+  function updateZoomLabel() {
+    if (zoomResetBtn) {
+      zoomResetBtn.textContent = Math.round(state.zoom * 100) + '%';
+    }
+  }
+  updateZoomLabel();
+
+  function setZoom(nextZoom) {
+    var clamped = Math.max(0.7, Math.min(1.68, nextZoom));
+    if (Math.abs(clamped - state.zoom) < 0.002) return;
+    state.zoom = clamped;
+    memoryVisit.zoom = clamped;
+    updateZoomLabel();
+    dirty = true;
+    if (!frame) drawOrbit();
+  }
+
   var activeNodeIndex = -1;
   var hoveredNode = null;
   var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -571,7 +848,6 @@ function renderOrbit(stories) {
     var x = spritePad;
     var y = spritePad;
 
-    // 只为 5 种回忆簇颜色各烘焙一次阴影与相框底板，每张照片复用底板，彻底避免逐张计算 shadowBlur
     sctx.save();
     sctx.shadowColor = 'rgba(62, 53, 83, 0.22)';
     sctx.shadowBlur = 12;
@@ -582,13 +858,11 @@ function renderOrbit(stories) {
     sctx.fill();
     sctx.restore();
 
-    // 1px 同色系外描边（区分不同回忆簇）
     roundedRectPath(sctx, x - 0.5, y - 0.5, cardW + 1, cardH + 1, cardRadius + 0.5);
     sctx.strokeStyle = hexToRgba(clusterColor, 0.45);
     sctx.lineWidth = 1;
     sctx.stroke();
 
-    // 内层柔色底板
     var ix = x + borderW;
     var iy = y + borderW;
     var iw = cardW - borderW * 2;
@@ -605,7 +879,7 @@ function renderOrbit(stories) {
     sctx.restore();
   }
 
-  function drawCardSprite(targetCanvas, clusterIndex, img) {
+  function drawCardSprite(targetCanvas, clusterIndex, img, isVideo) {
     var template = placeholders[clusterIndex];
     if (!template) return;
     targetCanvas.width = template.width;
@@ -630,7 +904,6 @@ function renderOrbit(stories) {
     roundedRectPath(sctx, ix, iy, iw, ih, ir);
     sctx.clip();
 
-    // object-fit: cover 居中裁切
     var imgRatio = img.naturalWidth / img.naturalHeight;
     var boxRatio = iw / ih;
     var srcX = 0;
@@ -648,12 +921,25 @@ function renderOrbit(stories) {
     sctx.imageSmoothingQuality = 'high';
     sctx.drawImage(img, srcX, srcY, srcW, srcH, ix, iy, iw, ih);
 
-    // 轻柔左上角高光
     var sheen = sctx.createLinearGradient(ix, iy, ix + iw * 0.65, iy + ih * 0.65);
     sheen.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
     sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
     sctx.fillStyle = sheen;
     sctx.fillRect(ix, iy, iw, ih);
+
+    if (isVideo) {
+      sctx.fillStyle = 'rgba(38, 31, 56, 0.62)';
+      sctx.beginPath();
+      sctx.arc(ix + iw - 14, iy + ih - 14, 9, 0, Math.PI * 2);
+      sctx.fill();
+      sctx.fillStyle = '#fff';
+      sctx.beginPath();
+      sctx.moveTo(ix + iw - 16.5, iy + ih - 18);
+      sctx.lineTo(ix + iw - 10, iy + ih - 14);
+      sctx.lineTo(ix + iw - 16.5, iy + ih - 10);
+      sctx.closePath();
+      sctx.fill();
+    }
     sctx.restore();
   }
 
@@ -685,11 +971,11 @@ function renderOrbit(stories) {
 
     var nextCardW = isMobile
       ? Math.max(72, Math.min(92, viewW * 0.23))
-      : Math.max(82, Math.min(132, viewW * 0.095));
+      : Math.max(78, Math.min(118, viewW * 0.085));
     var sizeChanged = Math.abs(nextCardW - cardW) > 6 || !placeholders.length;
     cardW = nextCardW;
     cardH = cardW * 0.75;
-    cardRadius = isMobile ? 14 : Math.max(14, Math.min(22, viewW * 0.017));
+    cardRadius = isMobile ? 14 : Math.max(14, Math.min(20, viewW * 0.016));
     borderW = isMobile ? 2 : 3;
     spritePad = isMobile ? 10 : 14;
     spriteScale = Math.min(dpr * 1.15, 2.2);
@@ -703,7 +989,6 @@ function renderOrbit(stories) {
     return true;
   }
 
-  // ---------- 异步图片预解码与分帧烘焙队列（加载期间也绝不掉帧） ----------
   var bakeQueue = [];
   var pendingQueue = [];
   var activeLoads = 0;
@@ -718,12 +1003,11 @@ function renderOrbit(stories) {
   }
 
   function processBakeQueue() {
-    // 已复用底板阴影，每张烘焙耗时极低；每帧最多处理 4 张确保平滑无长任务
     var budget = 4;
     while (budget-- > 0 && bakeQueue.length > 0) {
       var job = bakeQueue.shift();
       var off = job.node.sprite || document.createElement('canvas');
-      drawCardSprite(off, job.node.clusterIndex, job.img);
+      drawCardSprite(off, job.node.clusterIndex, job.img, job.node.isVideo);
       job.node.sprite = off;
       dirty = true;
     }
@@ -814,6 +1098,8 @@ function renderOrbit(stories) {
     var nearest = -1;
     var nearestZ = -2;
     var visibleList = [];
+    var zoomedRadius = radius * state.zoom;
+    var cardZoomFactor = Math.pow(state.zoom, 0.35);
 
     for (var i = 0; i < nodes.length; i++) {
       var node = nodes[i];
@@ -832,9 +1118,9 @@ function renderOrbit(stories) {
 
       var depth = (z2 + 1) * 0.5;
       var perspective = 0.7 + depth * 0.38;
-      node.px = centerX + x1 * radius * perspective;
-      node.py = centerY + y2 * radius * perspective;
-      node.scale = 0.46 + depth * 0.72;
+      node.px = centerX + x1 * zoomedRadius * perspective;
+      node.py = centerY + y2 * zoomedRadius * perspective;
+      node.scale = (0.46 + depth * 0.72) * cardZoomFactor;
       node.opacity = 0.07 + depth * Math.sqrt(depth) * 0.93;
       visibleList.push(node);
     }
@@ -882,7 +1168,7 @@ function renderOrbit(stories) {
       var story = stories[nodes[nearest].storyIndex];
       orbitDate.textContent = story.event.date;
       orbitTitle.textContent = story.event.title;
-      orbitCount.textContent = story.photos.length + ' 张照片';
+      orbitCount.textContent = story.photos.length + ' 张影像';
     }
   }
 
@@ -903,8 +1189,8 @@ function renderOrbit(stories) {
       processBakeQueue();
     }
 
-    var moving = drag.active;
-    if (!drag.active && !reducedMotion) {
+    var moving = drag.active || activePointers.size >= 2;
+    if (!moving && !reducedMotion) {
       state.yaw += state.vx * delta + 0.000035 * delta;
       state.pitch += state.vy * delta;
       var decay = Math.pow(0.94, delta / 16);
@@ -920,7 +1206,7 @@ function renderOrbit(stories) {
       drawOrbit();
     }
 
-    if (!reducedMotion || drag.active || bakeQueue.length > 0) {
+    if (!reducedMotion || drag.active || activePointers.size >= 2 || bakeQueue.length > 0) {
       frame = requestAnimationFrame(animate);
     } else {
       frame = 0;
@@ -985,9 +1271,30 @@ function renderOrbit(stories) {
   }
   document.addEventListener('visibilitychange', onVisibilityChange);
 
+  function getPinchDistance() {
+    var pts = Array.from(activePointers.values());
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+
   function onPointerDown(e) {
     if (e.button !== undefined && e.button !== 0) return;
-    if (drag.active && e.pointerId !== drag.pointerId) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { orbitEl.setPointerCapture(e.pointerId); } catch (err) {}
+
+    if (activePointers.size === 2) {
+      // 双指捏合缩放模式：暂停单指旋转
+      drag.active = false;
+      drag.moved = true;
+      pinchStartDist = getPinchDistance();
+      pinchStartZoom = state.zoom;
+      orbitEl.classList.remove('is-dragging');
+      startAnimation();
+      return;
+    }
+
+    if (activePointers.size > 2) return;
+
     drag.active = true;
     drag.moved = false;
     drag.startX = e.clientX;
@@ -1000,11 +1307,21 @@ function renderOrbit(stories) {
     state.vx = 0;
     state.vy = 0;
     orbitEl.classList.add('is-dragging');
-    try { orbitEl.setPointerCapture(e.pointerId); } catch (err) {}
     startAnimation();
   }
 
   function onPointerMove(e) {
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointers.size >= 2) {
+      var dist = getPinchDistance();
+      if (pinchStartDist > 12 && dist > 12) {
+        setZoom(pinchStartZoom * (dist / pinchStartDist));
+      }
+      return;
+    }
+
     if (!drag.active) {
       if (e.pointerType === 'mouse') {
         var hit = hitTest(e.clientX, e.clientY, false);
@@ -1029,7 +1346,6 @@ function renderOrbit(stories) {
     state.yaw += dx * 0.006;
     state.pitch = Math.max(-1.25, Math.min(1.25, state.pitch - dy * 0.005));
 
-    // 指数滑动平均速度，消除手指抬起瞬间的速度毛刺
     var instVx = Math.max(-0.012, Math.min(0.012, (dx * 0.006) / elapsed));
     var instVy = Math.max(-0.01, Math.min(0.01, (-dy * 0.005) / elapsed));
     state.vx = state.vx * 0.45 + instVx * 0.55;
@@ -1044,15 +1360,15 @@ function renderOrbit(stories) {
   }
 
   function onPointerUp(e) {
+    activePointers.delete(e.pointerId);
+    try { orbitEl.releasePointerCapture(e.pointerId); } catch (err) {}
     if (!drag.active || e.pointerId !== drag.pointerId) return;
     var wasMoved = drag.moved;
     var elapsedSinceMove = performance.now() - drag.lastMoveTime;
     drag.active = false;
     drag.pointerId = null;
     orbitEl.classList.remove('is-dragging');
-    try { orbitEl.releasePointerCapture(e.pointerId); } catch (err) {}
 
-    // 如果手指停顿超过 80ms 才松开，清零惯性，避免误滑出
     if (elapsedSinceMove > 80) {
       state.vx = 0;
       state.vy = 0;
@@ -1067,6 +1383,7 @@ function renderOrbit(stories) {
   }
 
   function onPointerCancel(e) {
+    activePointers.delete(e.pointerId);
     if (!drag.active || e.pointerId !== drag.pointerId) return;
     drag.active = false;
     drag.moved = false;
@@ -1085,12 +1402,31 @@ function renderOrbit(stories) {
     }
   }
 
+  function onWheel(e) {
+    var rect = orbitEl.getBoundingClientRect();
+    var mx = e.clientX - rect.left;
+    var my = e.clientY - rect.top;
+    var insideSphere = Math.hypot(mx - centerX, my - centerY) <= radius * 0.98;
+    // 触控板捏合（ctrlKey）或光标位于球体核心圆内时滚轮调节球体缩放，外侧留白正常滚动页面
+    if (!e.ctrlKey && !e.metaKey && !insideSphere) return;
+    e.preventDefault();
+    var step = e.deltaY < 0 ? 0.08 : -0.08;
+    setZoom(state.zoom + step);
+  }
+
+  function onZoomInClick() { setZoom(state.zoom + 0.14); }
+  function onZoomOutClick() { setZoom(state.zoom - 0.14); }
+  function onZoomResetClick() { setZoom(1); }
+
   function onKeyDown(e) {
     var handled = true;
     if (e.key === 'ArrowLeft') state.yaw -= 0.18;
     else if (e.key === 'ArrowRight') state.yaw += 0.18;
     else if (e.key === 'ArrowUp') state.pitch = Math.min(1.25, state.pitch + 0.14);
     else if (e.key === 'ArrowDown') state.pitch = Math.max(-1.25, state.pitch - 0.14);
+    else if (e.key === '+' || e.key === '=') setZoom(state.zoom + 0.14);
+    else if (e.key === '-' || e.key === '_') setZoom(state.zoom - 0.14);
+    else if (e.key === '0') setZoom(1);
     else if (e.key === 'Enter' && activeNodeIndex >= 0) {
       var active = nodes[activeNodeIndex];
       openMemory(active.storyIndex, active.photoIndex, orbitEl);
@@ -1107,12 +1443,17 @@ function renderOrbit(stories) {
   orbitEl.addEventListener('pointerup', onPointerUp);
   orbitEl.addEventListener('pointercancel', onPointerCancel);
   orbitEl.addEventListener('pointerleave', onPointerLeave);
+  orbitEl.addEventListener('wheel', onWheel, { passive: false });
   orbitEl.addEventListener('keydown', onKeyDown);
+  if (zoomInBtn) zoomInBtn.addEventListener('click', onZoomInClick);
+  if (zoomOutBtn) zoomOutBtn.addEventListener('click', onZoomOutClick);
+  if (zoomResetBtn) zoomResetBtn.addEventListener('click', onZoomResetClick);
 
   orbitTeardown = function () {
     disposed = true;
     memoryVisit.yaw = state.yaw;
     memoryVisit.pitch = state.pitch;
+    memoryVisit.zoom = state.zoom;
     orbitResume = null;
     cancelAnimationFrame(frame);
     frame = 0;
@@ -1125,9 +1466,14 @@ function renderOrbit(stories) {
     orbitEl.removeEventListener('pointerup', onPointerUp);
     orbitEl.removeEventListener('pointercancel', onPointerCancel);
     orbitEl.removeEventListener('pointerleave', onPointerLeave);
+    orbitEl.removeEventListener('wheel', onWheel);
     orbitEl.removeEventListener('keydown', onKeyDown);
+    if (zoomInBtn) zoomInBtn.removeEventListener('click', onZoomInClick);
+    if (zoomOutBtn) zoomOutBtn.removeEventListener('click', onZoomOutClick);
+    if (zoomResetBtn) zoomResetBtn.removeEventListener('click', onZoomResetClick);
     orbitEl.classList.remove('is-dragging');
     orbitEl.classList.remove('is-hovering-photo');
+    activePointers.clear();
     pendingQueue.length = 0;
     bakeQueue.length = 0;
     activeImages.forEach(function (img) {
@@ -1147,10 +1493,9 @@ function renderOrbit(stories) {
   startPriorityImageLoads();
 }
 
-/* ---------- 照片与文字详情 ---------- */
+/* ---------- 照片与文字详情弹窗 + 页内全屏缩放查看器 ---------- */
 var openMemory = function () {};
 var modalInitialized = false;
-var modalStories = [];
 var activeFolder = null;
 
 function initMemoryModal(_stories) {
@@ -1172,20 +1517,37 @@ function initMemoryModal(_stories) {
   var modal = document.getElementById('memory-modal');
   var dialog = modal.querySelector('.memory-dialog');
   var closeBtn = document.getElementById('modal-close');
+  var imageWrap = document.getElementById('detail-image-wrap');
   var image = document.getElementById('detail-image');
+  var video = document.getElementById('detail-video');
   var thumbs = document.getElementById('detail-thumbs');
   var prevBtn = document.getElementById('detail-prev');
   var nextBtn = document.getElementById('detail-next');
   var originalBtn = document.getElementById('detail-original');
+  var origDownloadLink = document.getElementById('detail-orig-download');
   var photoCount = document.getElementById('detail-photo-count');
+  var photoCaption = document.getElementById('detail-photo-caption');
   var date = document.getElementById('detail-date');
   var title = document.getElementById('detail-title');
+  var mainStorySection = document.getElementById('detail-story-section');
+  var mainStoryBody = document.getElementById('detail-story-body');
+
+  var lightbox = document.getElementById('memory-lightbox');
+  var lightboxStage = document.getElementById('lightbox-stage');
+  var lightboxImg = document.getElementById('lightbox-img');
+  var lightboxCount = document.getElementById('lightbox-count');
+  var lightboxPrev = document.getElementById('lightbox-prev');
+  var lightboxNext = document.getElementById('lightbox-next');
+  var lightboxZoomBtn = document.getElementById('lightbox-zoom');
+  var lightboxCloseBtn = document.getElementById('lightbox-close');
+
   var currentStory = 0;
   var currentPhoto = 0;
   var returnFocus = null;
   var hideTimer = 0;
   var photoRequestId = 0;
   var previewRequests = Object.create(null);
+
   var perspectiveForms = {
     '大大布': document.getElementById('big-perspective-form'),
     '小小二': document.getElementById('little-perspective-form')
@@ -1202,6 +1564,19 @@ function initMemoryModal(_stories) {
     '大大布': document.getElementById('big-perspective-status'),
     '小小二': document.getElementById('little-perspective-status')
   };
+  var perspectiveEditBtns = {
+    '大大布': document.getElementById('big-perspective-edit'),
+    '小小二': document.getElementById('little-perspective-edit')
+  };
+  var perspectiveCancelBtns = {
+    '大大布': document.getElementById('big-perspective-cancel'),
+    '小小二': document.getElementById('little-perspective-cancel')
+  };
+  var editingPerspective = {
+    '大大布': false,
+    '小小二': false
+  };
+
   var perspectiveLogin = document.getElementById('perspective-login');
   var perspectiveLoginButton = document.getElementById('perspective-login-button');
   var editMemoryButton = document.getElementById('detail-edit-memory');
@@ -1209,92 +1584,159 @@ function initMemoryModal(_stories) {
   var perspectiveLoadId = 0;
   var background = document.querySelectorAll('body > header, body > main, body > .egg-footer');
 
-  function defaultPerspective(author) {
+  // 彻底解耦共同主叙事（entries.body）与各自心声（memory_perspectives），互不遮蔽、随时可改
+  function renderMainStory() {
+    var role = window.storySync && window.storySync.getRole();
     var story = stories[currentStory];
-    return author === (story.event.author || '大大布') ? story.event.text : '';
+    if (!mainStorySection || !mainStoryBody || !story) return;
+    mainStorySection.hidden = !role;
+    if (!role) {
+      mainStoryBody.textContent = '';
+      return;
+    }
+    var text = (story.event.text || '').trim();
+    mainStoryBody.textContent = text || '还没有写下这段回忆的共同故事，点下方“编辑回忆 / 管理照片”可随时补充。';
+    mainStoryBody.classList.toggle('is-empty-hint', !text);
   }
+
   function perspectiveBody(author) {
-    return Object.prototype.hasOwnProperty.call(perspectiveRows, author) ? perspectiveRows[author] : defaultPerspective(author);
+    return Object.prototype.hasOwnProperty.call(perspectiveRows, author) ? (perspectiveRows[author] || '') : '';
   }
+
   function renderPerspectives() {
     var role = window.storySync && window.storySync.getRole();
+    renderMainStory();
     ['大大布', '小小二'].forEach(function (author) {
-      var body = role ? perspectiveBody(author) : '';
-      perspectiveDisplays[author].textContent = role ? body || '还没有写下这一段回忆。' : '';
-      perspectiveDisplays[author].hidden = !role || (role === author && !body);
-      perspectiveForms[author].hidden = role !== author || Boolean(body);
-      if (perspectiveForms[author].hidden) perspectiveTexts[author].value = '';
-      document.getElementById(author === '大大布' ? 'big-perspective-label' : 'little-perspective-label').hidden = !role || (role === author && !body);
-      document.getElementById(author === '大大布' ? 'big-perspective-block' : 'little-perspective-block').hidden = !role;
+      var blockEl = document.getElementById(author === '大大布' ? 'big-perspective-block' : 'little-perspective-block');
+      if (blockEl) blockEl.hidden = !role;
+      if (!role) return;
+
+      var body = perspectiveBody(author);
+      var isSelf = role === author;
+      var isEditing = isSelf && editingPerspective[author];
+
+      perspectiveDisplays[author].hidden = isEditing;
+      perspectiveDisplays[author].textContent = body || (isSelf ? '还没有写下你的专属心声。' : '对方还没有写下这一段心声。');
+      perspectiveDisplays[author].classList.toggle('is-empty-hint', !body);
+
+      if (perspectiveEditBtns[author]) {
+        perspectiveEditBtns[author].hidden = !isSelf || isEditing;
+        perspectiveEditBtns[author].textContent = body ? '修改心声' : '＋ 写下心声';
+      }
+
+      perspectiveForms[author].hidden = !isEditing;
     });
-    if (role) editMemoryButton.textContent = perspectiveBody(role) ? '修改回忆 / 添加照片' : '保存回忆 / 添加照片';
+    if (role) {
+      editMemoryButton.textContent = '编辑回忆 / 管理照片';
+    }
     perspectiveLogin.hidden = Boolean(role);
   }
+
   async function loadPerspectives() {
+    if (!stories[currentStory]) return;
     var folder = stories[currentStory].event.folder;
     var requestId = ++perspectiveLoadId;
     perspectiveRows = {};
+    editingPerspective['大大布'] = false;
+    editingPerspective['小小二'] = false;
     renderPerspectives();
     if (!window.storySync || !window.storySync.getRole()) return;
     try {
       var rows = await window.storySync.load(folder);
-      if (requestId !== perspectiveLoadId || folder !== stories[currentStory].event.folder) return;
-      rows.forEach(function (row) { perspectiveRows[row.author] = row.body; });
-      var legacyDraft = '';
-      if (!Object.prototype.hasOwnProperty.call(perspectiveRows, '小小二')) {
+      if (requestId !== perspectiveLoadId || !stories[currentStory] || folder !== stories[currentStory].event.folder) return;
+      rows.forEach(function (row) {
+        if (row && row.author) perspectiveRows[row.author] = row.body || '';
+      });
+      if (!Object.prototype.hasOwnProperty.call(perspectiveRows, '小小二') && window.storySync.getRole() === '小小二') {
         try {
           var legacyLittle = localStorage.getItem('story-perspective:' + folder);
-          if (legacyLittle && window.storySync.getRole() === '小小二') {
-            legacyDraft = legacyLittle;
+          if (legacyLittle) {
+            editingPerspective['小小二'] = true;
+            perspectiveTexts['小小二'].value = legacyLittle;
+            perspectiveStatuses['小小二'].textContent = '已带入本机旧心声，点“保存心声”即可同步。';
           }
         } catch (e) {}
       }
       renderPerspectives();
-      if (legacyDraft && !perspectiveForms['小小二'].hidden) {
-        perspectiveTexts['小小二'].value = legacyDraft;
-        perspectiveStatuses['小小二'].textContent = '已带入旧记录，点“保存回忆 / 添加照片”即可迁移。';
-      }
     } catch (err) {
       var role = window.storySync.getRole();
-      if (role) perspectiveStatuses[role].textContent = '同步暂不可用，请确认数据库脚本已运行。';
+      if (role) perspectiveStatuses[role].textContent = '心声读取暂不可用，请稍后刷新重试。';
     }
   }
+
   ['大大布', '小小二'].forEach(function (author) {
+    if (perspectiveEditBtns[author]) {
+      perspectiveEditBtns[author].addEventListener('click', function () {
+        if (!window.storySync || window.storySync.getRole() !== author) return;
+        editingPerspective[author] = true;
+        perspectiveTexts[author].value = perspectiveBody(author);
+        perspectiveStatuses[author].textContent = '';
+        renderPerspectives();
+        perspectiveTexts[author].focus();
+      });
+    }
+    if (perspectiveCancelBtns[author]) {
+      perspectiveCancelBtns[author].addEventListener('click', function () {
+        editingPerspective[author] = false;
+        perspectiveStatuses[author].textContent = '';
+        renderPerspectives();
+      });
+    }
     perspectiveForms[author].addEventListener('submit', async function (e) {
       e.preventDefault();
       if (!window.storySync || window.storySync.getRole() !== author) return;
       var folder = stories[currentStory].event.folder;
       var body = perspectiveTexts[author].value.trim();
-      if (!body) { perspectiveStatuses[author].textContent = '请先写下回忆。'; return; }
+      var hadExisting = Boolean(perspectiveBody(author));
+      if (!body && !hadExisting) {
+        perspectiveStatuses[author].textContent = '请先写下心声内容。';
+        return;
+      }
+      if (!body && hadExisting && !window.confirm('确定清空你在这段回忆下的心声吗？')) {
+        return;
+      }
       perspectiveStatuses[author].textContent = '正在同步…';
       try {
         await window.storySync.save(folder, body);
-        perspectiveRows[author] = body;
+        if (body) perspectiveRows[author] = body;
+        else delete perspectiveRows[author];
+        try { localStorage.removeItem('story-perspective:' + folder); } catch (_) {}
+        editingPerspective[author] = false;
         perspectiveStatuses[author].textContent = '';
         renderPerspectives();
       } catch (err) {
-        perspectiveStatuses[author].textContent = '同步失败，请稍后重试。';
+        perspectiveStatuses[author].textContent = '同步失败：' + window.storySync.formatError(err);
       }
     });
     perspectiveTexts[author].addEventListener('input', function () {
-      perspectiveStatuses[author].textContent = '尚未同步';
+      perspectiveStatuses[author].textContent = '尚未保存';
     });
   });
+
   editMemoryButton.addEventListener('click', function () {
     var role = window.storySync.getRole();
     if (!role) return;
-    if (!perspectiveBody(role) && perspectiveTexts[role].value.trim()) perspectiveForms[role].requestSubmit();
-    else if (window.storyGalleryEditor) window.storyGalleryEditor.editStory();
+    if (window.storyGalleryEditor) window.storyGalleryEditor.editStory();
   });
+
   perspectiveLoginButton.addEventListener('click', function () { window.storySync.openAuth(); });
   window.storySync.onAuthChange(function () { renderPerspectives(); loadPerspectives(); });
   window.addEventListener('story-gallery-text-change', renderPerspectives);
   window.storySync.onPerspectiveChange(function (payload) {
-    if (payload.new && payload.new.folder === stories[currentStory].event.folder) loadPerspectives();
+    if (!stories[currentStory]) return;
+    var changedFolder = (payload.new && payload.new.folder) || (payload.old && payload.old.folder);
+    if (changedFolder === stories[currentStory].event.folder) loadPerspectives();
   });
 
+  function stopDetailVideo() {
+    if (!video) return;
+    try { video.pause(); } catch (e) {}
+    video.removeAttribute('src');
+    video.hidden = true;
+  }
+
   function preloadPhoto(photo) {
-    if (!photo) return;
+    if (!photo || photo.mediaType === 'video') return;
     var thumb = photo.thumb || photo.src;
     if (thumb && !previewRequests[thumb]) {
       var p1 = new Image();
@@ -1311,39 +1753,63 @@ function initMemoryModal(_stories) {
     }
   }
 
-  function preloadPreview(photo) {
-    preloadPhoto(photo);
-  }
-
   function loadPhoto(photo, instantThumb, fullSrc) {
     var requestId = ++photoRequestId;
     var story = stories[currentStory];
 
+    if (origDownloadLink) {
+      if (photo.origSrc) {
+        origDownloadLink.href = photo.origSrc;
+        origDownloadLink.hidden = false;
+      } else {
+        origDownloadLink.removeAttribute('href');
+        origDownloadLink.hidden = true;
+      }
+    }
+
+    if (photoCaption) {
+      var cap = (photo.caption || '').trim();
+      photoCaption.hidden = !cap;
+      photoCaption.textContent = cap;
+    }
+
+    if (photo.mediaType === 'video') {
+      image.hidden = true;
+      image.removeAttribute('src');
+      originalBtn.hidden = true;
+      if (video) {
+        video.hidden = false;
+        if (instantThumb && instantThumb !== EMPTY_PHOTO) video.poster = instantThumb;
+        else video.removeAttribute('poster');
+        video.src = fullSrc;
+      }
+      return;
+    }
+
+    stopDetailVideo();
+    image.hidden = false;
     image.alt = story.event.title + '，第' + (currentPhoto + 1) + '张照片';
     if (photo.w && photo.h) { image.width = photo.w; image.height = photo.h; }
     else { image.removeAttribute('width'); image.removeAttribute('height'); }
 
     originalBtn.hidden = false;
 
-    // 如果没有独立大图，直接以缩略图呈现
     if (!fullSrc || fullSrc === instantThumb) {
       image.src = instantThumb;
       image.classList.remove('is-loading');
-      originalBtn.textContent = '已显示原图';
-      originalBtn.disabled = true;
+      originalBtn.textContent = '全屏放大';
+      originalBtn.disabled = false;
       return;
     }
 
-    // 若大图已在浏览器内存/预载缓存中，直接展示高清
     if (previewRequests[fullSrc] && previewRequests[fullSrc].complete && previewRequests[fullSrc].naturalWidth) {
       image.src = fullSrc;
       image.classList.remove('is-loading');
-      originalBtn.textContent = '已显示大图';
-      originalBtn.disabled = true;
+      originalBtn.textContent = '全屏放大';
+      originalBtn.disabled = false;
       return;
     }
 
-    // 渐进式呈现：先以极速缩略图作为即时底图（0ms 白屏等待），后台静默替换为全屏超清原图
     image.src = instantThumb;
     image.classList.add('is-loading');
     originalBtn.disabled = false;
@@ -1362,10 +1828,11 @@ function initMemoryModal(_stories) {
     fullImg.decoding = 'async';
     fullImg.onload = function () {
       if (requestId !== photoRequestId) return;
+      previewRequests[fullSrc] = fullImg;
       image.src = fullSrc;
       image.classList.remove('is-loading');
-      originalBtn.textContent = '已显示大图';
-      originalBtn.disabled = true;
+      originalBtn.textContent = '全屏放大';
+      originalBtn.disabled = false;
     };
     fullImg.onerror = function () {
       if (requestId !== photoRequestId) return;
@@ -1378,6 +1845,7 @@ function initMemoryModal(_stories) {
 
   function showPhoto(index) {
     var story = stories[currentStory];
+    if (!story || !story.photos.length) return;
     currentPhoto = (index + story.photos.length) % story.photos.length;
     var photo = story.photos[currentPhoto];
     if (window.storyGalleryEditor) window.storyGalleryEditor.showPhoto(photo);
@@ -1393,6 +1861,9 @@ function initMemoryModal(_stories) {
     });
     preloadPhoto(story.photos[(currentPhoto + 1) % story.photos.length]);
     preloadPhoto(story.photos[(currentPhoto - 1 + story.photos.length) % story.photos.length]);
+    if (lightbox && lightbox.open) {
+      syncLightboxPhoto();
+    }
   }
 
   function buildThumbs(story) {
@@ -1400,15 +1871,205 @@ function initMemoryModal(_stories) {
     story.photos.forEach(function (photo, index) {
       var button = document.createElement('button');
       button.type = 'button';
-      button.className = 'detail-thumb';
-      button.setAttribute('aria-label', '查看第' + (index + 1) + '张照片');
-      button.style.backgroundImage = 'url("' + (photo.thumb || photo.src).replace(/"/g, '%22') + '")';
+      button.className = 'detail-thumb' + (photo.mediaType === 'video' ? ' is-video' : '');
+      button.setAttribute('aria-label', '查看第' + (index + 1) + (photo.mediaType === 'video' ? '段视频' : '张照片'));
+      var bg = photo.thumb || (photo.mediaType !== 'video' ? photo.src : '');
+      if (bg && bg !== EMPTY_PHOTO) {
+        button.style.backgroundImage = 'url("' + bg.replace(/"/g, '%22') + '")';
+      }
       button.style.backgroundSize = 'cover';
       button.style.backgroundPosition = 'center';
+      if (photo.mediaType === 'video') {
+        button.textContent = '▶';
+      }
       button.addEventListener('click', function () { showPhoto(index); });
       thumbs.appendChild(button);
     });
   }
+
+  // ---------- 详情大图左右滑动切图手势 ----------
+  (function initDetailSwipe() {
+    if (!imageWrap) return;
+    var startX = 0;
+    var startY = 0;
+    var tracking = false;
+
+    imageWrap.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) { tracking = false; return; }
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      tracking = true;
+    }, { passive: true });
+
+    imageWrap.addEventListener('touchend', function (e) {
+      if (!tracking || !e.changedTouches.length) return;
+      tracking = false;
+      var story = stories[currentStory];
+      if (!story || story.photos.length <= 1) return;
+      var dx = e.changedTouches[0].clientX - startX;
+      var dy = e.changedTouches[0].clientY - startY;
+      if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        showPhoto(dx < 0 ? currentPhoto + 1 : currentPhoto - 1);
+      }
+    }, { passive: true });
+  })();
+
+  // ---------- 页内全屏可双指/双击缩放 Lightbox（杜绝 Android APK 跳出外部浏览器） ----------
+  var lbScale = 1;
+  var lbX = 0;
+  var lbY = 0;
+  var lbPointers = new Map();
+  var lbPinchDist = 0;
+  var lbPinchScale = 1;
+  var lbPanStart = null;
+  var lbLastTap = 0;
+
+  function applyLightboxTransform() {
+    if (!lightboxImg) return;
+    if (lbScale <= 1.01) {
+      lbScale = 1;
+      lbX = 0;
+      lbY = 0;
+    }
+    lightboxImg.style.transform = 'translate3d(' + lbX.toFixed(1) + 'px,' + lbY.toFixed(1) + 'px,0) scale(' + lbScale.toFixed(3) + ')';
+    if (lightboxZoomBtn) {
+      lightboxZoomBtn.textContent = lbScale > 1.1 ? '适应屏幕' : '放大 2×';
+    }
+  }
+
+  function resetLightboxTransform() {
+    lbScale = 1;
+    lbX = 0;
+    lbY = 0;
+    applyLightboxTransform();
+  }
+
+  function syncLightboxPhoto() {
+    if (!lightbox || !stories[currentStory]) return;
+    var story = stories[currentStory];
+    var photo = story.photos[currentPhoto];
+    if (!photo || photo.mediaType === 'video') {
+      if (lightbox.open) lightbox.close();
+      return;
+    }
+    resetLightboxTransform();
+    lightboxImg.src = photo.src || photo.thumb;
+    lightboxImg.alt = story.event.title + '（第 ' + (currentPhoto + 1) + ' 张）';
+    lightboxCount.textContent = (currentPhoto + 1) + ' / ' + story.photos.length;
+    lightboxPrev.disabled = story.photos.length <= 1;
+    lightboxNext.disabled = story.photos.length <= 1;
+  }
+
+  function openLightbox() {
+    if (!lightbox || !stories[currentStory]) return;
+    var photo = stories[currentStory].photos[currentPhoto];
+    if (!photo || photo.mediaType === 'video') return;
+    syncLightboxPhoto();
+    if (!lightbox.open) lightbox.showModal();
+  }
+
+  if (lightbox && lightboxStage) {
+    lightboxCloseBtn.addEventListener('click', function () { lightbox.close(); });
+    lightboxPrev.addEventListener('click', function () { showPhoto(currentPhoto - 1); });
+    lightboxNext.addEventListener('click', function () { showPhoto(currentPhoto + 1); });
+    lightboxZoomBtn.addEventListener('click', function () {
+      if (lbScale > 1.1) resetLightboxTransform();
+      else { lbScale = 2.2; lbX = 0; lbY = 0; applyLightboxTransform(); }
+    });
+    lightbox.addEventListener('close', function () {
+      lbPointers.clear();
+      lightboxImg.removeAttribute('src');
+      resetLightboxTransform();
+    });
+
+    lightboxStage.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var next = Math.max(1, Math.min(4.2, lbScale + (e.deltaY < 0 ? 0.25 : -0.25)));
+      lbScale = next;
+      applyLightboxTransform();
+    }, { passive: false });
+
+    lightboxStage.addEventListener('pointerdown', function (e) {
+      lbPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try { lightboxStage.setPointerCapture(e.pointerId); } catch (_) {}
+      if (lbPointers.size === 2) {
+        var pts = Array.from(lbPointers.values());
+        lbPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        lbPinchScale = lbScale;
+        lbPanStart = null;
+      } else if (lbPointers.size === 1) {
+        lbPanStart = { x: e.clientX, y: e.clientY, origX: lbX, origY: lbY, moved: false };
+      }
+    });
+
+    lightboxStage.addEventListener('pointermove', function (e) {
+      if (!lbPointers.has(e.pointerId)) return;
+      lbPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (lbPointers.size === 2) {
+        var pts = Array.from(lbPointers.values());
+        var dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (lbPinchDist > 12) {
+          lbScale = Math.max(1, Math.min(4.2, lbPinchScale * (dist / lbPinchDist)));
+          applyLightboxTransform();
+        }
+      } else if (lbPointers.size === 1 && lbPanStart) {
+        var dx = e.clientX - lbPanStart.x;
+        var dy = e.clientY - lbPanStart.y;
+        if (Math.hypot(dx, dy) > 8) lbPanStart.moved = true;
+        if (lbScale > 1.02) {
+          lbX = lbPanStart.origX + dx;
+          lbY = lbPanStart.origY + dy;
+          applyLightboxTransform();
+        }
+      }
+    });
+
+    function endLbPointer(e) {
+      lbPointers.delete(e.pointerId);
+      try { lightboxStage.releasePointerCapture(e.pointerId); } catch (_) {}
+      if (lbPointers.size === 0 && lbPanStart) {
+        var dx = e.clientX - lbPanStart.x;
+        var dy = e.clientY - lbPanStart.y;
+        var wasMoved = lbPanStart.moved;
+        lbPanStart = null;
+
+        if (!wasMoved) {
+          var now = Date.now();
+          if (now - lbLastTap < 300) {
+            // 双击切换 1x / 2.2x
+            if (lbScale > 1.1) resetLightboxTransform();
+            else { lbScale = 2.2; lbX = 0; lbY = 0; applyLightboxTransform(); }
+            lbLastTap = 0;
+          } else {
+            lbLastTap = now;
+            if (e.target === lightboxStage && lbScale <= 1.02) {
+              lightbox.close();
+            }
+          }
+        } else if (lbScale <= 1.02) {
+          // 1x 状态下左右滑切图、下滑关闭
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+            showPhoto(dx < 0 ? currentPhoto + 1 : currentPhoto - 1);
+          } else if (dy > 85 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+            lightbox.close();
+          }
+        }
+      }
+    }
+    lightboxStage.addEventListener('pointerup', endLbPointer);
+    lightboxStage.addEventListener('pointercancel', function (e) {
+      lbPointers.delete(e.pointerId);
+      lbPanStart = null;
+    });
+  }
+
+  image.addEventListener('click', function () {
+    var story = stories[currentStory];
+    var photo = story && story.photos[currentPhoto];
+    if (photo && photo.mediaType !== 'video' && !originalBtn.textContent.includes('重试')) {
+      openLightbox();
+    }
+  });
 
   openMemory = function (storyIndex, photoIndex, source) {
     if (!window.storySync || !window.storySync.getRole()) {
@@ -1418,7 +2079,9 @@ function initMemoryModal(_stories) {
     currentStory = storyIndex;
     if (source) returnFocus = source;
     var story = stories[storyIndex];
-    activeFolder = story ? story.event.folder : null;
+    if (!story) return;
+    activeFolder = story.event.folder;
+    syncUrlMemoryParam(activeFolder);
     if (window.storyGalleryEditor) window.storyGalleryEditor.openStory(story);
     date.textContent = story.event.date;
     title.textContent = story.event.title;
@@ -1442,6 +2105,9 @@ function initMemoryModal(_stories) {
 
   function closeModal() {
     activeFolder = null;
+    syncUrlMemoryParam(null);
+    if (lightbox && lightbox.open) lightbox.close();
+    stopDetailVideo();
     if (modal.hidden) return;
     modal.classList.remove('is-open');
     document.body.classList.remove('modal-open');
@@ -1460,8 +2126,9 @@ function initMemoryModal(_stories) {
   modal.querySelector('[data-modal-close]').addEventListener('click', closeModal);
   prevBtn.addEventListener('click', function () { showPhoto(currentPhoto - 1); });
   nextBtn.addEventListener('click', function () { showPhoto(currentPhoto + 1); });
+
   originalBtn.addEventListener('click', async function () {
-    var photo = stories[currentStory].photos[currentPhoto];
+    var photo = stories[currentStory] && stories[currentStory].photos[currentPhoto];
     if (!photo) return;
     if (originalBtn.textContent.includes('重试')) {
       originalBtn.disabled = true;
@@ -1474,18 +2141,21 @@ function initMemoryModal(_stories) {
         } catch (_) {}
       }
       loadPhoto(photo, photo.thumb || photo.src, photo.src);
-    } else if (photo.src) {
-      window.open(photo.src, '_blank');
+    } else {
+      openLightbox();
     }
   });
 
   modal.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') { closeModal(); return; }
-    var editing = e.target.tagName === 'TEXTAREA';
+    var editing = e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT';
     if (!editing && e.key === 'ArrowLeft') { e.preventDefault(); showPhoto(currentPhoto - 1); return; }
     if (!editing && e.key === 'ArrowRight') { e.preventDefault(); showPhoto(currentPhoto + 1); return; }
     if (e.key !== 'Tab') return;
-    var focusable = Array.prototype.filter.call(modal.querySelectorAll('button:not([disabled]), textarea'), function (el) { return el.getClientRects().length; });
+    var focusable = Array.prototype.filter.call(
+      modal.querySelectorAll('button:not([disabled]), a[href]:not([hidden]), textarea, input'),
+      function (el) { return el.getClientRects().length; }
+    );
     if (!focusable.length) return;
     var first = focusable[0];
     var last = focusable[focusable.length - 1];
@@ -1497,7 +2167,7 @@ function initMemoryModal(_stories) {
 /* ---------- 爱心粒子 ---------- */
 (function makeHearts() {
   var layer = document.getElementById('hearts');
-  if (document.documentElement.classList.contains('orbit-reduced-fx')) return;
+  if (!layer || document.documentElement.classList.contains('orbit-reduced-fx')) return;
   for (var i = 0; i < 16; i++) {
     var h = document.createElement('span');
     h.className = 'heart';

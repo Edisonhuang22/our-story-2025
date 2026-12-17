@@ -147,13 +147,17 @@ async function main() {
   console.log('   88 张历史照片与回忆一键迁移至 Supabase 脚本');
   console.log('=====================================================\n');
 
-  let email = '484784621@qq.com';
+  let email = process.env.SUPABASE_EMAIL || '';
   let password = process.env.SUPABASE_PASSWORD || '';
 
   const args = process.argv.slice(2);
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--email' && args[i + 1]) email = args[++i];
     if (args[i] === '--password' && args[i + 1]) password = args[++i];
+  }
+
+  if (!email) {
+    email = await promptPassword('请输入管理员成员的 Supabase 登录邮箱: ');
   }
 
   if (!password) {

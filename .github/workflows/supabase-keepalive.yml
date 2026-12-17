@@ -2,7 +2,8 @@ name: Supabase Keep-Alive
 
 on:
   schedule:
-    # 每 3 天 UTC 04:00（北京时间 12:00）触发一次，防止免费版 7 天无活动自动休眠
+    # 每 3 天 UTC 04:00（北京时间 12:00）触发一次，防止免费版 7 天无数据库查询自动休眠。
+    # 注意：GitHub Actions 在仓库连续 60 天无新 commit 时会自动停用定时工作流（可在 Actions 页手动点 Enable 或配置 UptimeRobot 监控）。
     - cron: '0 4 */3 * *'
   workflow_dispatch:
 
@@ -10,7 +11,7 @@ jobs:
   keepalive:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase Auth & REST API
+      - name: Ping Supabase Auth & Execute Real Postgres RPC
         run: |
           SUPABASE_URL="https://ewqxttklaaqxybldaklc.supabase.co"
           SUPABASE_KEY="sb_publishable_HzCozccJE_h16H9Mhepibw_yC1Q6TIY"
@@ -21,9 +22,13 @@ jobs:
           echo "Auth health HTTP status: $AUTH_STATUS"
           [ "$AUTH_STATUS" = "200" ]
 
-          REST_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+          # 调用真实数据库 SQL 函数 story_member_role()，确保 Postgres 引擎实际执行表查询（匿名态返回 null / HTTP 200）
+          RPC_STATUS=$(curl -sS -o /dev/null -w "%{http_code}" \
+            -X POST \
             -H "apikey: $SUPABASE_KEY" \
             -H "Authorization: Bearer $SUPABASE_KEY" \
-            "$SUPABASE_URL/rest/v1/")
-          echo "REST API HTTP status: $REST_STATUS"
-          [ "$REST_STATUS" = "200" ]
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            "$SUPABASE_URL/rest/v1/rpc/story_member_role")
+          echo "Postgres RPC story_member_role HTTP status: $RPC_STATUS"
+          [ "$RPC_STATUS" = "200" ]

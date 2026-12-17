@@ -1,5 +1,20 @@
 -- Run this file once in Supabase: SQL Editor -> New query -> Run.
--- It limits shared-memory access to the two addresses below.
+-- Member emails are stored in unexposed private_config.story_members rather than hardcoded in git.
+
+create schema if not exists private_config;
+revoke all on schema private_config from public, anon, authenticated;
+
+create table if not exists private_config.story_members (
+  email text primary key check (email = lower(email)),
+  role text not null unique check (role in ('大大布', '小小二'))
+);
+revoke all on all tables in schema private_config from public, anon, authenticated;
+
+-- 首次搭建时在 Supabase SQL Editor 手动填入两位成员真实邮箱（切勿提交真实邮箱到公开仓库）：
+-- insert into private_config.story_members (email, role) values
+--   ('your_big_email@example.com', '大大布'),
+--   ('your_little_email@example.com', '小小二')
+-- on conflict (role) do update set email = excluded.email;
 
 create or replace function public.story_member_role()
 returns text
@@ -8,11 +23,10 @@ stable
 security definer
 set search_path = public
 as $$
-  select case lower(coalesce(auth.jwt() ->> 'email', ''))
-    when '484784621@qq.com' then '大大布'
-    when '1014779580@qq.com' then '小小二'
-    else null
-  end;
+  select m.role
+  from private_config.story_members as m
+  where m.email = lower(coalesce(auth.jwt() ->> 'email', ''))
+  limit 1;
 $$;
 
 create or replace function public.is_story_member()
