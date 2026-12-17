@@ -19,6 +19,7 @@ window.initGalleryEditor = function (stories, gallery) {
   var title = document.getElementById('gallery-editor-title');
   var dateInput = document.getElementById('gallery-editor-date');
   var nameInput = document.getElementById('gallery-editor-name');
+  var bodyLabel = document.getElementById('gallery-editor-body-label');
   var bodyInput = document.getElementById('gallery-editor-body');
   var existingPhotosBox = document.getElementById('gallery-existing-photos');
   var filesInput = document.getElementById('gallery-editor-files');
@@ -223,6 +224,42 @@ window.initGalleryEditor = function (stories, gallery) {
   }
   function canEditStory(story) {
     return story && Boolean(sync.getRole());
+  }
+
+  function perspectivesForFolder(folder) {
+    var map = {};
+    (liveGallery.perspectives || []).forEach(function (row) {
+      if (row && row.folder === folder && row.author) {
+        map[row.author] = row.body || '';
+      }
+    });
+    return map;
+  }
+
+  function getCurrentUserPerspective(story) {
+    var role = sync.getRole();
+    if (!story || !story.event || !role) return '';
+    var pMap = story.event.perspectives || perspectivesForFolder(story.event.folder);
+    if (pMap && Object.prototype.hasOwnProperty.call(pMap, role)) {
+      return pMap[role] || '';
+    }
+    var creator = story.event.author || '大大布';
+    if (role === creator && (story.event.text || '').trim()) {
+      return (story.event.text || '').trim();
+    }
+    return '';
+  }
+
+  function updateBodyFieldCopy(isEditing) {
+    var role = sync.getRole();
+    if (bodyLabel) {
+      bodyLabel.textContent = role ? (role + '记得的') : '我记得的';
+    }
+    if (bodyInput) {
+      bodyInput.placeholder = isEditing
+        ? ('写下' + (role || '你') + '记得的这一天（不会覆盖对方的内容）')
+        : ('写下这一天，保存后将直接归为「' + (role || '我') + '记得的」');
+    }
   }
 
   function checkMediaFile(file) {
@@ -556,6 +593,7 @@ window.initGalleryEditor = function (stories, gallery) {
               folder: entry.folder,
               title: entry.title,
               text: entry.body,
+              perspectives: perspectivesForFolder(entry.folder),
               author: entry.author,
               memoryDate: entry.memory_date,
               updatedAt: entry.updated_at
@@ -669,6 +707,7 @@ window.initGalleryEditor = function (stories, gallery) {
               folder: matchedEntry.folder,
               title: matchedEntry.title,
               text: matchedEntry.body,
+              perspectives: perspectivesForFolder(matchedEntry.folder),
               author: matchedEntry.author,
               memoryDate: matchedEntry.memory_date,
               updatedAt: matchedEntry.updated_at
@@ -681,8 +720,9 @@ window.initGalleryEditor = function (stories, gallery) {
         editingStory = matchedStory;
         editingUpdatedAt = matchedStory.event.updatedAt || null;
         conflictConfirmed = false;
-        originalBody = matchedStory.event.text || '';
-        title.textContent = '编辑回忆';
+        originalBody = getCurrentUserPerspective(matchedStory);
+        title.textContent = '编辑回忆与管理照片';
+        updateBodyFieldCopy(true);
         hiddenEntries.hidden = true;
         if (recycleBinBox) recycleBinBox.hidden = true;
         hiddenPhotos.hidden = false;
@@ -804,7 +844,8 @@ window.initGalleryEditor = function (stories, gallery) {
     dateInput.value = story ? story.event.memoryDate || dateFromFolder(story.event.folder) : new Date().toLocaleDateString('sv-SE');
     nameInput.value = story ? story.event.title : '';
     bodyInput.closest('label').hidden = false;
-    originalBody = story ? (story.event.text || '') : '';
+    updateBodyFieldCopy(Boolean(story));
+    originalBody = story ? getCurrentUserPerspective(story) : '';
     bodyInput.value = originalBody;
 
     fileHint.textContent = story
@@ -921,25 +962,41 @@ window.initGalleryEditor = function (stories, gallery) {
         : '这一天已有回忆。请打开对应回忆编辑，或先恢复已隐藏的回忆。';
       return;
     }
+    var myRole = sync.getRole();
+    var myPerspectiveText = bodyInput.value.trim();
+    var perspectiveChanged = myPerspectiveText !== (originalBody || '').trim();
+    var existingPerspectives = editingStory
+      ? (editingStory.event.perspectives || perspectivesForFolder(folder))
+      : {};
+    var hadLegacySelfBody = Boolean(
+      editingStory &&
+      myRole === (editingStory.event.author || '大大布') &&
+      (editingStory.event.text || '').trim() &&
+      !Object.prototype.hasOwnProperty.call(existingPerspectives, myRole)
+    );
+    var nextEntryBody = editingStory
+      ? ((hadLegacySelfBody && perspectiveChanged) ? '' : (editingStory.event.text || ''))
+      : '';
     var entry = {
       folder: folder,
       memory_date: dateInput.value,
       title: nameInput.value.trim(),
-      body: bodyInput.value.trim(),
+      body: nextEntryBody,
       hidden: false,
       deleted_at: null,
-      author: editingStory ? (editingStory.event.author || '大大布') : sync.getRole()
+      author: editingStory ? (editingStory.event.author || '大大布') : myRole
     };
     if (!entry.title) { status.textContent = '请填写标题。'; return; }
 
     setBusyState(true);
     var uploaded = 0;
+    var savedPerspective = false;
     var keepOrig = Boolean(keepOriginalInput && keepOriginalInput.checked);
     try {
       status.textContent = '正在保存回忆…';
       var entryChanged = !editingStory || queueSnapshot.length ||
         entry.title !== editingStory.event.title ||
-        entry.body !== originalBody ||
+        entry.body !== (editingStory.event.text || '') ||
         entry.memory_date !== (editingStory.event.memoryDate || dateFromFolder(folder));
 
       if (entryChanged) {
@@ -948,6 +1005,12 @@ window.initGalleryEditor = function (stories, gallery) {
           forceOverwrite: conflictConfirmed
         });
         conflictConfirmed = false;
+      }
+
+      if ((!editingStory && myPerspectiveText) || (editingStory && perspectiveChanged)) {
+        status.textContent = '正在保存' + myRole + '记得的内容…';
+        await sync.save(folder, myPerspectiveText);
+        savedPerspective = true;
       }
 
       // 保存已有照片的新顺序与批注修改
@@ -1004,6 +1067,9 @@ window.initGalleryEditor = function (stories, gallery) {
         return;
       }
       if (!editingStory && uploaded === 0) {
+        if (savedPerspective) {
+          try { await sync.save(folder, ''); } catch (cleanupErr) {}
+        }
         try { await sync.deleteGalleryEntry(folder); } catch (cleanupError) {}
       } else if (!editingStory && uploaded > 0) {
         partiallyCreatedFolder = folder;

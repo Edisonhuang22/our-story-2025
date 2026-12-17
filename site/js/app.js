@@ -211,6 +211,13 @@ function buildStoriesFromGallery(data) {
     });
   });
 
+  var perspectivesByFolder = {};
+  (data.perspectives || []).forEach(function (row) {
+    if (!row || !row.folder || !row.author) return;
+    if (!perspectivesByFolder[row.folder]) perspectivesByFolder[row.folder] = {};
+    perspectivesByFolder[row.folder][row.author] = row.body || '';
+  });
+
   var role = window.storySync.getRole();
   var result = data.entries.map(function (entry) {
     var photos = photosByFolder[entry.folder] || [];
@@ -222,6 +229,7 @@ function buildStoriesFromGallery(data) {
         title: entry.title,
         date: dateFormatted,
         text: role ? entry.body || '' : '',
+        perspectives: role ? Object.assign({}, perspectivesByFolder[entry.folder] || {}) : {},
         author: entry.author || '大大布',
         memoryDate: entry.memory_date,
         updatedAt: entry.updated_at || null,
@@ -467,12 +475,15 @@ function initMemoryViews(stories) {
     if (memoryVisit.month !== 'all' && monthOf(story) !== memoryVisit.month) return false;
     var q = (memoryVisit.query || '').trim().toLowerCase();
     if (!q) return true;
+    var p = story.event.perspectives || {};
     var haystack = [
       story.event.title || '',
       story.event.date || '',
       story.event.folder || '',
-      story.event.text || ''
-    ].concat(story.photos.map(function (p) { return p.caption || ''; })).join(' ').toLowerCase();
+      story.event.text || '',
+      p['大大布'] || '',
+      p['小小二'] || ''
+    ].concat(story.photos.map(function (item) { return item.caption || ''; })).join(' ').toLowerCase();
     return haystack.indexOf(q) !== -1;
   }
 
@@ -503,7 +514,12 @@ function initMemoryViews(stories) {
     var copy = makeText('span', 'memory-card-copy', '');
     copy.appendChild(makeText('span', 'memory-card-date', story.event.date));
     copy.appendChild(makeText('strong', '', story.event.title));
-    copy.appendChild(makeText('span', 'memory-card-excerpt', window.storySync.getRole() ? (story.event.text || photo.caption || '') : '登录后查看回忆文字'));
+    var currentRole = window.storySync.getRole();
+    var pMap = story.event.perspectives || {};
+    var cardExcerpt = currentRole
+      ? (pMap[currentRole] || pMap[story.event.author] || pMap['大大布'] || pMap['小小二'] || story.event.text || photo.caption || '')
+      : '登录后查看回忆文字';
+    copy.appendChild(makeText('span', 'memory-card-excerpt', cardExcerpt));
     var meta = makeText('span', 'memory-card-meta', '');
     var videoCount = story.photos.filter(function (p) { return p.mediaType === 'video'; }).length;
     var photoOnlyCount = story.photos.length - videoCount;
@@ -1584,23 +1600,42 @@ function initMemoryModal(_stories) {
   var perspectiveLoadId = 0;
   var background = document.querySelectorAll('body > header, body > main, body > .egg-footer');
 
-  // 彻底解耦共同主叙事（entries.body）与各自心声（memory_perspectives），互不遮蔽、随时可改
+  // 兼容旧数据：若某段旧回忆的 entries.body 非空且创建者尚无独立 perspective 行，则将其自然归属到创建者视角下展示
+  function getLegacyAttributedAuthor(story) {
+    if (!story || !story.event) return null;
+    var text = (story.event.text || '').trim();
+    if (!text) return null;
+    var creator = story.event.author || '大大布';
+    if (!Object.prototype.hasOwnProperty.call(perspectiveRows, creator)) {
+      return creator;
+    }
+    return null;
+  }
+
   function renderMainStory() {
     var role = window.storySync && window.storySync.getRole();
     var story = stories[currentStory];
     if (!mainStorySection || !mainStoryBody || !story) return;
-    mainStorySection.hidden = !role;
-    if (!role) {
+    var text = (story.event.text || '').trim();
+    var attributedTo = getLegacyAttributedAuthor(story);
+    mainStorySection.hidden = !role || !text || Boolean(attributedTo);
+    if (mainStorySection.hidden) {
       mainStoryBody.textContent = '';
       return;
     }
-    var text = (story.event.text || '').trim();
-    mainStoryBody.textContent = text || '还没有写下这段回忆的共同故事，点下方“编辑回忆 / 管理照片”可随时补充。';
-    mainStoryBody.classList.toggle('is-empty-hint', !text);
+    mainStoryBody.textContent = text;
+    mainStoryBody.classList.remove('is-empty-hint');
   }
 
   function perspectiveBody(author) {
-    return Object.prototype.hasOwnProperty.call(perspectiveRows, author) ? (perspectiveRows[author] || '') : '';
+    if (Object.prototype.hasOwnProperty.call(perspectiveRows, author)) {
+      return perspectiveRows[author] || '';
+    }
+    var story = stories[currentStory];
+    if (story && getLegacyAttributedAuthor(story) === author) {
+      return (story.event.text || '').trim();
+    }
+    return '';
   }
 
   function renderPerspectives() {
@@ -1647,6 +1682,9 @@ function initMemoryModal(_stories) {
       rows.forEach(function (row) {
         if (row && row.author) perspectiveRows[row.author] = row.body || '';
       });
+      if (stories[currentStory] && stories[currentStory].event) {
+        stories[currentStory].event.perspectives = Object.assign({}, perspectiveRows);
+      }
       if (!Object.prototype.hasOwnProperty.call(perspectiveRows, '小小二') && window.storySync.getRole() === '小小二') {
         try {
           var legacyLittle = localStorage.getItem('story-perspective:' + folder);
@@ -1697,13 +1735,33 @@ function initMemoryModal(_stories) {
       }
       perspectiveStatuses[author].textContent = '正在同步…';
       try {
+        var story = stories[currentStory];
+        var clearingLegacy = Boolean(story && getLegacyAttributedAuthor(story) === author);
         await window.storySync.save(folder, body);
+        if (clearingLegacy && typeof window.storySync.saveGalleryEntry === 'function') {
+          var parts = folder.split('.');
+          var fallbackDate = parts[0] + '-' + parts[1].padStart(2, '0') + '-' + parts[2].padStart(2, '0');
+          await window.storySync.saveGalleryEntry({
+            folder: folder,
+            title: story.event.title,
+            body: '',
+            author: story.event.author || '大大布',
+            memory_date: story.event.memoryDate || fallbackDate,
+            hidden: false,
+            deleted_at: null
+          });
+          story.event.text = '';
+        }
         if (body) perspectiveRows[author] = body;
         else delete perspectiveRows[author];
+        if (story && story.event) {
+          story.event.perspectives = Object.assign({}, perspectiveRows);
+        }
         try { localStorage.removeItem('story-perspective:' + folder); } catch (_) {}
         editingPerspective[author] = false;
         perspectiveStatuses[author].textContent = '';
         renderPerspectives();
+        window.dispatchEvent(new Event('story-gallery-text-change'));
       } catch (err) {
         perspectiveStatuses[author].textContent = '同步失败：' + window.storySync.formatError(err);
       }

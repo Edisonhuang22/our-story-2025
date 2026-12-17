@@ -1,4 +1,7 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param(
+  [string]$Notes = ""
+)
+$ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $outDir = Join-Path $repoRoot "outputs"
@@ -133,11 +136,35 @@ try {
   $manifestXml = Get-Content (Join-Path $appDir "AndroidManifest.xml") -Raw
   $verMatch = [regex]::Match($manifestXml, 'android:versionName="([^"]+)"')
   $verName = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { "1.0.0" }
+  $codeMatch = [regex]::Match($manifestXml, 'android:versionCode="(\d+)"')
+  $verCode = if ($codeMatch.Success) { [int]$codeMatch.Groups[1].Value } else { 1 }
   $finalApk = Join-Path $outDir "大大布与小小二-v$verName.apk"
   Copy-Item -Path $signedStageApk -Destination $finalApk -Force
+
+  # Publish latest APK + version.json into site/app/ for in-app self-update via GitHub Pages
+  $siteAppDir = Join-Path $repoRoot "site\app"
+  New-Item -ItemType Directory -Force -Path $siteAppDir | Out-Null
+  $latestApk = Join-Path $siteAppDir "ourstory-latest.apk"
+  Copy-Item -Path $signedStageApk -Destination $latestApk -Force
+  $sha256 = (Get-FileHash -Path $latestApk -Algorithm SHA256).Hash.ToLowerInvariant()
+  $sizeBytes = (Get-Item $latestApk).Length
+  $versionMeta = [ordered]@{
+    versionCode = $verCode
+    versionName = $verName
+    apkUrl      = "https://edisonhuang22.github.io/our-story-2025/app/ourstory-latest.apk"
+    sha256      = $sha256
+    sizeBytes   = $sizeBytes
+    notes       = $Notes
+    updatedAt   = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+  }
+  $versionJsonPath = Join-Path $siteAppDir "version.json"
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [System.IO.File]::WriteAllText($versionJsonPath, ($versionMeta | ConvertTo-Json -Depth 4) + "`n", $utf8NoBom)
+
   $sizeKB = [Math]::Round((Get-Item $finalApk).Length / 1024, 1)
   Write-Host ""
   Write-Host "BUILD SUCCESS: $finalApk ($sizeKB KB)"
+  Write-Host "PUBLISHED OTA: $latestApk (v$verName / code $verCode, sha256=$sha256)"
 } finally {
   Pop-Location
   if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }

@@ -227,6 +227,16 @@
   menu.hidden = true;
 
   var isMailboxPage = location.pathname.indexOf('easter-egg.html') !== -1;
+  var androidBridge = window.OurStoryAndroid || null;
+  var hasNativeUpdater = Boolean(androidBridge && typeof androidBridge.checkForAppUpdate === 'function');
+  var hasLegacyAndroidShell = Boolean(androidBridge && !hasNativeUpdater);
+  var nativeAppVersionLabel = '';
+  if (hasNativeUpdater && typeof androidBridge.getAppVersionInfo === 'function') {
+    try {
+      var vInfo = JSON.parse(androidBridge.getAppVersionInfo() || '{}');
+      if (vInfo && vInfo.versionName) nativeAppVersionLabel = ' (v' + vInfo.versionName + ')';
+    } catch (e) {}
+  }
   menu.innerHTML =
     '<div class="sync-menu-header" id="sync-menu-role"></div>' +
     (isMailboxPage
@@ -234,6 +244,11 @@
       : '<a class="sync-menu-item" role="menuitem" href="easter-egg.html" id="sync-menu-mailbox"><span>💌 我们的信箱</span><span class="sync-unread-pill" id="sync-menu-unread" hidden></span></a>') +
     '<button class="sync-menu-item" role="menuitem" type="button" id="sync-menu-replay-gate">🗺️ 重温江西会合</button>' +
     '<button class="sync-menu-item" role="menuitem" type="button" id="sync-menu-export">📦 导出全部备份 (ZIP)</button>' +
+    (hasNativeUpdater
+      ? '<button class="sync-menu-item" role="menuitem" type="button" id="sync-menu-app-update">🔄 检查软件更新' + nativeAppVersionLabel + '</button>'
+      : (hasLegacyAndroidShell
+        ? '<a class="sync-menu-item" role="menuitem" href="app/ourstory-latest.apk" download>🔄 下载新版安装包</a>'
+        : '')) +
     '<p class="sync-menu-progress" id="sync-menu-progress" role="status" hidden></p>' +
     '<div class="sync-menu-divider"></div>' +
     '<button class="sync-menu-item is-danger" role="menuitem" type="button" id="sync-menu-signout">🚪 退出登录</button>';
@@ -304,6 +319,18 @@
       exportBtn.disabled = false;
     }
   });
+
+  var appUpdateBtn = menu.querySelector('#sync-menu-app-update');
+  if (appUpdateBtn && hasNativeUpdater) {
+    appUpdateBtn.addEventListener('click', function () {
+      closeAccountMenu();
+      try {
+        window.OurStoryAndroid.checkForAppUpdate();
+      } catch (e) {
+        window.alert('无法启动更新检查：' + formatSyncError(e));
+      }
+    });
+  }
 
   menu.querySelector('#sync-menu-signout').addEventListener('click', async function () {
     closeAccountMenu();
@@ -892,7 +919,7 @@
   // ---------- 相册读取（含离线只读快照兜底） ----------
   async function loadGallery() {
     await ready;
-    if (!currentRole) return { entries: [], photos: [] };
+    if (!currentRole) return { entries: [], photos: [], perspectives: [] };
     var columns = 'folder,title,hidden,author,memory_date,body,updated_at,deleted_at';
     var photoColumns = 'id,folder,static_src,storage_path,thumb_path,orig_path,media_type,sort_order,caption,hidden,created_at';
     try {
@@ -900,13 +927,15 @@
         client.from('story_gallery_entries').select(columns),
         client.from('story_gallery_photos').select(photoColumns)
           .order('sort_order', { ascending: true })
-          .order('created_at', { ascending: true })
+          .order('created_at', { ascending: true }),
+        client.from('memory_perspectives').select('folder,author,body,updated_at')
       ]);
       if (results[0].error) throw new Error('回忆记录 HTTP ' + results[0].status + '：' + results[0].error.message);
       if (results[1].error) throw new Error('照片记录 HTTP ' + results[1].status + '：' + results[1].error.message);
 
       var entries = results[0].data || [];
       var photos = results[1].data || [];
+      var perspectives = (results[2] && !results[2].error && Array.isArray(results[2].data)) ? results[2].data : [];
 
       var allPaths = [];
       photos.forEach(function (p) {
@@ -928,11 +957,12 @@
         localStorage.setItem(GALLERY_OFFLINE_CACHE_KEY, JSON.stringify({
           entries: entries,
           photos: photos,
+          perspectives: perspectives,
           savedAt: Date.now()
         }));
       } catch (e) {}
 
-      return { entries: entries, photos: photos, offlineCache: false };
+      return { entries: entries, photos: photos, perspectives: perspectives, offlineCache: false };
     } catch (err) {
       if (isNetworkFetchError(err)) {
         try {
@@ -940,7 +970,13 @@
           if (cachedRaw) {
             var cached = JSON.parse(cachedRaw);
             if (cached && Array.isArray(cached.entries)) {
-              return { entries: cached.entries, photos: cached.photos || [], offlineCache: true, savedAt: cached.savedAt };
+              return {
+                entries: cached.entries,
+                photos: cached.photos || [],
+                perspectives: cached.perspectives || [],
+                offlineCache: true,
+                savedAt: cached.savedAt
+              };
             }
           }
         } catch (cacheErr) {}

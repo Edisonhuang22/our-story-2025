@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.graphics.Insets;
 import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -15,6 +16,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -33,20 +35,34 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String HOME_URL = "https://edisonhuang22.github.io/our-story-2025/";
+    private static final String VERSION_INFO_URL = HOME_URL + "app/version.json";
     private static final String[] ALLOWED_HOSTS = {
         "edisonhuang22.github.io"
     };
     private static final int REQ_FILE_CHOOSER = 1001;
+    private static final int REQ_INSTALL_PERMISSION = 1002;
 
     private boolean isAllowedAppHost(String host) {
         if (host == null) return false;
@@ -61,6 +77,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private String lastRequestedUrl = HOME_URL;
     private long lastBackPressMs = 0L;
+    private volatile boolean updateBusy = false;
+    private boolean pendingInstallAfterPermission = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -344,6 +362,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_INSTALL_PERMISSION) {
+            if (pendingInstallAfterPermission) {
+                pendingInstallAfterPermission = false;
+                if (getPackageManager().canRequestPackageInstalls()) {
+                    launchApkInstaller();
+                } else {
+                    Toast.makeText(this, "未开启「允许安装未知应用」，请开启后再次点击检查更新", Toast.LENGTH_LONG).show();
+                }
+            }
+            return;
+        }
         if (requestCode != REQ_FILE_CHOOSER) return;
         ValueCallback<Uri[]> callback = filePathCallback;
         filePathCallback = null;
@@ -367,16 +396,300 @@ public class MainActivity extends Activity {
         callback.onReceiveValue(results);
     }
 
+    private long getCurrentVersionCode() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) {
+                return info.getLongVersionCode();
+            }
+            @SuppressWarnings("deprecation")
+            long code = info.versionCode;
+            return code;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private String getCurrentVersionName() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName != null ? info.versionName : "1.0.0";
+        } catch (Exception e) {
+            return "1.0.0";
+        }
+    }
+
+    private boolean isWebViewOnAllowedOrigin() {
+        String currentUrl = webView != null ? webView.getUrl() : null;
+        if (currentUrl == null) return false;
+        Uri currentUri = Uri.parse(currentUrl);
+        return "https".equalsIgnoreCase(currentUri.getScheme()) && isAllowedAppHost(currentUri.getHost());
+    }
+
+    private void checkForAppUpdateInternal() {
+        if (updateBusy) {
+            Toast.makeText(this, "正在检查或下载更新，请稍候…", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        updateBusy = true;
+        Toast.makeText(this, "正在检查软件更新…", Toast.LENGTH_SHORT).show();
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(VERSION_INFO_URL + "?t=" + System.currentTimeMillis());
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
+                conn.setUseCaches(false);
+                conn.setRequestProperty("Cache-Control", "no-cache");
+
+                int code = conn.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw new Exception("HTTP " + code);
+                }
+
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8)
+                )) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        sb.append(line);
+                    }
+                }
+
+                JSONObject meta = new JSONObject(sb.toString());
+                long remoteCode = meta.optLong("versionCode", 0L);
+                String remoteName = meta.optString("versionName", "").trim();
+                String apkUrl = meta.optString("apkUrl", "").trim();
+                String expectedSha256 = meta.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
+                String notes = meta.optString("notes", "").trim();
+
+                Uri parsedApkUri = Uri.parse(apkUrl);
+                if (!"https".equalsIgnoreCase(parsedApkUri.getScheme()) || !isAllowedAppHost(parsedApkUri.getHost())) {
+                    throw new Exception("更新包地址无效");
+                }
+
+                long localCode = getCurrentVersionCode();
+                String localName = getCurrentVersionName();
+
+                runOnUiThread(() -> {
+                    updateBusy = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    if (remoteCode <= localCode) {
+                        new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("已是最新版本")
+                            .setMessage("当前版本：v" + localName + "（无需更新）")
+                            .setPositiveButton("好", null)
+                            .show();
+                        return;
+                    }
+                    StringBuilder msg = new StringBuilder();
+                    msg.append("当前版本：v").append(localName).append('\n');
+                    msg.append("最新版本：v").append(remoteName.isEmpty() ? String.valueOf(remoteCode) : remoteName);
+                    if (!notes.isEmpty()) {
+                        msg.append("\n\n更新内容：\n").append(notes);
+                    }
+                    new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("发现新版本")
+                        .setMessage(msg.toString())
+                        .setPositiveButton("立即更新", (d, w) -> downloadAndInstallUpdate(apkUrl, expectedSha256, remoteName))
+                        .setNegativeButton("稍后再说", null)
+                        .show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    updateBusy = false;
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(MainActivity.this, "检查更新失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private void downloadAndInstallUpdate(String apkUrl, String expectedSha256, String remoteName) {
+        if (updateBusy) return;
+        updateBusy = true;
+
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad);
+
+        TextView statusText = new TextView(this);
+        statusText.setText("正在下载安装包 v" + (remoteName.isEmpty() ? "" : remoteName) + "…");
+        statusText.setTextSize(14f);
+        box.addView(statusText);
+
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setIndeterminate(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.topMargin = Math.round(12 * getResources().getDisplayMetrics().density);
+        box.addView(bar, lp);
+
+        AlertDialog progressDialog = new AlertDialog.Builder(this)
+            .setTitle("正在更新")
+            .setView(box)
+            .setCancelable(false)
+            .create();
+        progressDialog.show();
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            File targetFile = ApkUpdateProvider.getUpdateApkFile(MainActivity.this);
+            File tempFile = new File(targetFile.getParentFile(), "update.apk.part");
+            try {
+                URL url = new URL(apkUrl + (apkUrl.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis());
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setUseCaches(false);
+
+                int code = conn.getResponseCode();
+                if (code != HttpURLConnection.HTTP_OK) {
+                    throw new Exception("下载失败 HTTP " + code);
+                }
+
+                long total = conn.getContentLengthLong();
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                byte[] buf = new byte[16384];
+                long downloaded = 0;
+
+                try (InputStream is = conn.getInputStream();
+                     FileOutputStream fos = new FileOutputStream(tempFile)) {
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                        digest.update(buf, 0, n);
+                        downloaded += n;
+                        final long cur = downloaded;
+                        final long tot = total;
+                        runOnUiThread(() -> {
+                            if (tot > 0) {
+                                bar.setIndeterminate(false);
+                                int pct = (int) Math.min(100, (cur * 100L) / tot);
+                                bar.setProgress(pct);
+                                statusText.setText("已下载 " + (cur / 1024) + " KB / " + (tot / 1024) + " KB（" + pct + "%）");
+                            } else {
+                                statusText.setText("已下载 " + (cur / 1024) + " KB…");
+                            }
+                        });
+                    }
+                }
+
+                if (!expectedSha256.isEmpty()) {
+                    byte[] hashBytes = digest.digest();
+                    StringBuilder hex = new StringBuilder(hashBytes.length * 2);
+                    for (byte b : hashBytes) {
+                        hex.append(String.format(Locale.ROOT, "%02x", b));
+                    }
+                    if (!expectedSha256.equals(hex.toString())) {
+                        tempFile.delete();
+                        throw new Exception("安装包完整性校验失败，请重试");
+                    }
+                }
+
+                if (targetFile.exists()) targetFile.delete();
+                if (!tempFile.renameTo(targetFile)) {
+                    throw new Exception("写入安装包缓存失败");
+                }
+
+                runOnUiThread(() -> {
+                    updateBusy = false;
+                    if (progressDialog.isShowing()) progressDialog.dismiss();
+                    if (!isFinishing() && !isDestroyed()) {
+                        installUpdateApk();
+                    }
+                });
+            } catch (Exception e) {
+                tempFile.delete();
+                runOnUiThread(() -> {
+                    updateBusy = false;
+                    if (progressDialog.isShowing()) progressDialog.dismiss();
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(MainActivity.this, "更新失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private void installUpdateApk() {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            new AlertDialog.Builder(this)
+                .setTitle("需要开启安装权限")
+                .setMessage("首次在应用内更新需要允许本应用安装更新包。\n\n请在接下来的系统设置页中打开「允许来自此来源的应用」，返回后将自动继续覆盖安装。")
+                .setPositiveButton("前往开启", (d, w) -> {
+                    pendingInstallAfterPermission = true;
+                    Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())
+                    );
+                    try {
+                        startActivityForResult(permIntent, REQ_INSTALL_PERMISSION);
+                    } catch (Exception e) {
+                        pendingInstallAfterPermission = false;
+                        Toast.makeText(this, "无法打开安装权限设置，请手动开启后重试", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+            return;
+        }
+        launchApkInstaller();
+    }
+
+    private void launchApkInstaller() {
+        File apkFile = ApkUpdateProvider.getUpdateApkFile(this);
+        if (!apkFile.isFile() || apkFile.length() <= 0) {
+            Toast.makeText(this, "安装包不存在，请重新检查更新", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Uri apkUri = ApkUpdateProvider.getUpdateApkUri();
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(apkUri, ApkUpdateProvider.APK_MIME);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "启动系统安装器失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     private final class BlobDownloadBridge {
+        @JavascriptInterface
+        public String getAppVersionInfo() {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("versionCode", getCurrentVersionCode());
+                obj.put("versionName", getCurrentVersionName());
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"versionCode\":0,\"versionName\":\"\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public void checkForAppUpdate() {
+            runOnUiThread(() -> {
+                if (!isWebViewOnAllowedOrigin()) return;
+                checkForAppUpdateInternal();
+            });
+        }
+
         @JavascriptInterface
         public void saveDataUrl(String dataUrl, String explicitName, String fallbackMime) {
             runOnUiThread(() -> {
-                String currentUrl = webView != null ? webView.getUrl() : null;
-                if (currentUrl == null) return;
-                Uri currentUri = Uri.parse(currentUrl);
-                if (!"https".equalsIgnoreCase(currentUri.getScheme()) || !isAllowedAppHost(currentUri.getHost())) {
-                    return;
-                }
+                if (!isWebViewOnAllowedOrigin()) return;
                 if (dataUrl == null || !dataUrl.startsWith("data:")) {
                     Toast.makeText(MainActivity.this, "导出失败：数据为空", Toast.LENGTH_SHORT).show();
                     return;

@@ -1,6 +1,6 @@
 'use strict';
 
-var CACHE_NAME = 'our-story-shell-v4-cc07c65d';
+var CACHE_NAME = 'our-story-shell-v4-3f27caba';
 var SHELL_ASSETS = [
   './',
   './index.html',
@@ -52,9 +52,10 @@ self.addEventListener('fetch', function (event) {
   if (req.method !== 'GET') return;
 
   var url = new URL(req.url);
-  // 仅缓存同源静态外壳，绝不拦截或缓存 Supabase API / 私有照片签名直链（包括同域 /supabase/ 反代路径）
+  // 仅缓存同源静态外壳，绝不拦截或缓存 Supabase API / 私有照片签名直链 / APK 更新包
   if (url.origin !== self.location.origin) return;
   if (url.pathname.indexOf('/supabase/') !== -1) return;
+  if (url.pathname.indexOf('/app/') !== -1) return;
 
   var isStaticMedia = /\.(?:png|webp|svg|jpg|jpeg|ico)$/i.test(url.pathname);
   if (isStaticMedia) {
