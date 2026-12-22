@@ -29,6 +29,7 @@
       onAuthChange: function (listener) { listeners.push(listener); listener(null, null); },
       load: unreachable,
       save: unreachable,
+      togglePerspectiveStamp: unreachable,
       onPerspectiveChange: function () {},
       onGalleryChange: function () {},
       loadGallery: unreachable,
@@ -607,15 +608,47 @@
     setTimeout(function () { resetDialog.close(); }, 900);
   });
 
-  // ---------- 各自视角（心声） ----------
+  // ---------- 各自视角（心声）与 V7 列级平滑降级 ----------
+  var supportsSchemaV7 = true;
+  var STAMP_LABELS = {
+    same_here: '✦ 我也记得这个！',
+    misremembered: '🐾 记错小细节啦',
+    heart_flutter: '💓 看到这句偷偷心动',
+    hug: '🫂 抱抱那天的我们'
+  };
+
+  function isMissingColumnError(error) {
+    if (!error) return false;
+    var code = String(error.code || '');
+    var msg = String(error.message || '');
+    return code === '42703' || code === 'PGRST204' || /column .* does not exist|could not find .* column/i.test(msg);
+  }
+
+  function stripV7EntryFields(source) {
+    var copy = Object.assign({}, source);
+    delete copy.place_name;
+    delete copy.map_x;
+    delete copy.map_y;
+    return copy;
+  }
+
   async function load(folder) {
+    await ready;
     if (!currentRole) return [];
-    var result = await client.from('memory_perspectives').select('folder,author,body,updated_at').eq('folder', folder);
+    var cols = supportsSchemaV7
+      ? 'folder,author,body,blind_box,partner_stamp,updated_at'
+      : 'folder,author,body,updated_at';
+    var result = await client.from('memory_perspectives').select(cols).eq('folder', folder);
+    if (result.error && supportsSchemaV7 && isMissingColumnError(result.error)) {
+      supportsSchemaV7 = false;
+      result = await client.from('memory_perspectives').select('folder,author,body,updated_at').eq('folder', folder);
+    }
     if (result.error) throw result.error;
     return result.data || [];
   }
 
-  async function save(folder, body) {
+  async function save(folder, body, options) {
+    await ready;
     if (!currentRole) throw new Error('请先登录');
     var trimmed = String(body || '').trim();
     if (!trimmed) {
@@ -623,11 +656,32 @@
       if (del.error) throw del.error;
       return;
     }
+    var payload = { folder: folder, author: currentRole, body: trimmed };
+    if (supportsSchemaV7 && options && typeof options.blindBox === 'boolean') {
+      payload.blind_box = options.blindBox;
+    }
     var result = await client.from('memory_perspectives').upsert(
-      { folder: folder, author: currentRole, body: trimmed },
+      payload,
       { onConflict: 'folder,author' }
     );
+    if (result.error && supportsSchemaV7 && isMissingColumnError(result.error)) {
+      supportsSchemaV7 = false;
+      delete payload.blind_box;
+      result = await client.from('memory_perspectives').upsert(payload, { onConflict: 'folder,author' });
+    }
     if (result.error) throw result.error;
+  }
+
+  async function togglePerspectiveStamp(folder, targetAuthor, stamp) {
+    await ready;
+    if (!currentRole) throw new Error('请先登录');
+    var res = await client.rpc('toggle_perspective_stamp', {
+      p_folder: folder,
+      p_target_author: targetAuthor,
+      p_stamp: stamp || null
+    });
+    if (res.error) throw res.error;
+    return res.data || null;
   }
 
   function onPerspectiveChange(callback) {
@@ -920,16 +974,28 @@
   async function loadGallery() {
     await ready;
     if (!currentRole) return { entries: [], photos: [], perspectives: [] };
-    var columns = 'folder,title,hidden,author,memory_date,body,updated_at,deleted_at';
+    var entryColsV7 = 'folder,title,hidden,author,memory_date,body,place_name,map_x,map_y,updated_at,deleted_at';
+    var entryColsV6 = 'folder,title,hidden,author,memory_date,body,updated_at,deleted_at';
+    var perspColsV7 = 'folder,author,body,blind_box,partner_stamp,updated_at';
+    var perspColsV6 = 'folder,author,body,updated_at';
     var photoColumns = 'id,folder,static_src,storage_path,thumb_path,orig_path,media_type,sort_order,caption,hidden,created_at';
     try {
       var results = await Promise.all([
-        client.from('story_gallery_entries').select(columns),
+        client.from('story_gallery_entries').select(supportsSchemaV7 ? entryColsV7 : entryColsV6),
         client.from('story_gallery_photos').select(photoColumns)
           .order('sort_order', { ascending: true })
           .order('created_at', { ascending: true }),
-        client.from('memory_perspectives').select('folder,author,body,updated_at')
+        client.from('memory_perspectives').select(supportsSchemaV7 ? perspColsV7 : perspColsV6)
       ]);
+      if (supportsSchemaV7 && (isMissingColumnError(results[0].error) || isMissingColumnError(results[2] && results[2].error))) {
+        supportsSchemaV7 = false;
+        var retryTasks = [
+          results[0].error ? client.from('story_gallery_entries').select(entryColsV6) : Promise.resolve(results[0]),
+          Promise.resolve(results[1]),
+          (results[2] && results[2].error) ? client.from('memory_perspectives').select(perspColsV6) : Promise.resolve(results[2])
+        ];
+        results = await Promise.all(retryTasks);
+      }
       if (results[0].error) throw new Error('回忆记录 HTTP ' + results[0].status + '：' + results[0].error.message);
       if (results[1].error) throw new Error('照片记录 HTTP ' + results[1].status + '：' + results[1].error.message);
 
@@ -1072,6 +1138,7 @@
 
   // ---------- 回忆编辑、乐观锁并发保护与 30 天软删除回收站 ----------
   async function saveGalleryEntry(entry, options) {
+    await ready;
     if (!currentRole) throw new Error('请先登录');
     var opts = options || {};
     if (opts.expectedUpdatedAt && !opts.forceOverwrite) {
@@ -1088,13 +1155,23 @@
       }
     }
     var savedRow = null;
+    var entryColsV7 = 'folder,title,hidden,author,memory_date,body,place_name,map_x,map_y,updated_at,deleted_at';
+    var entryColsV6 = 'folder,title,hidden,author,memory_date,body,updated_at,deleted_at';
     await retryOnNetworkError(async function () {
-      var payload = Object.assign({}, entry);
+      var payload = supportsSchemaV7 ? Object.assign({}, entry) : stripV7EntryFields(entry);
       if (payload.deleted_at === undefined) payload.deleted_at = null;
       var result = await client.from('story_gallery_entries')
         .upsert(payload, { onConflict: 'folder' })
-        .select('folder,title,hidden,author,memory_date,body,updated_at,deleted_at')
+        .select(supportsSchemaV7 ? entryColsV7 : entryColsV6)
         .single();
+      if (result.error && supportsSchemaV7 && isMissingColumnError(result.error)) {
+        supportsSchemaV7 = false;
+        var fallbackPayload = stripV7EntryFields(payload);
+        result = await client.from('story_gallery_entries')
+          .upsert(fallbackPayload, { onConflict: 'folder' })
+          .select(entryColsV6)
+          .single();
+      }
       if (result.error) throw result.error;
       savedRow = result.data;
     });
@@ -1628,18 +1705,18 @@
   }
 
   async function exportAllDataZip(onProgress) {
+    await ready;
     if (!currentRole) throw new Error('请先登录');
     var report = typeof onProgress === 'function' ? onProgress : function () {};
     report('正在读取全部回忆、心声与信件…');
 
     var res = await Promise.all([
       loadGallery(),
-      loadMailbox(),
-      client.from('memory_perspectives').select('folder,author,body,updated_at')
+      loadMailbox()
     ]);
     var gal = res[0];
     var box = res[1];
-    var perspectives = (res[2] && res[2].data) || [];
+    var rawPerspectives = Array.isArray(gal.perspectives) ? gal.perspectives : [];
 
     var encoder = new TextEncoder();
     var zipEntries = [];
@@ -1649,14 +1726,48 @@
     var activeLetters = (box.letters || []).filter(function (l) { return !l.deleted_at; })
       .sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
 
+    // 判断当前登录成员在各 folder 是否已写心声（含历史归属兼容），用于对未解锁盲盒脱敏防剧透
+    var myWrittenFolders = Object.create(null);
+    rawPerspectives.forEach(function (p) {
+      if (p && p.author === currentRole && String(p.body || '').trim()) {
+        myWrittenFolders[p.folder] = true;
+      }
+    });
+    (gal.entries || []).forEach(function (e) {
+      if (e && (e.author || '大大布') === currentRole && String(e.body || '').trim()) {
+        myWrittenFolders[e.folder] = true;
+      }
+    });
+
+    function isRowBlindLocked(p) {
+      return Boolean(
+        p &&
+        p.author !== currentRole &&
+        p.blind_box &&
+        String(p.body || '').trim() &&
+        !myWrittenFolders[p.folder]
+      );
+    }
+
+    var safePerspectives = rawPerspectives.map(function (p) {
+      if (!isRowBlindLocked(p)) return p;
+      return Object.assign({}, p, { body: '（🎁 记忆盲盒封存中，写下你的视角后即可揭晓）' });
+    });
+
+    var safeLetters = (box.letters || []).map(function (l) {
+      var lockedFuture = l && l.unlock_at && Date.parse(l.unlock_at) > Date.now() && l.sender !== currentRole;
+      if (!lockedFuture) return l;
+      return Object.assign({}, l, { body: '（⏳ 时光慢递封存中，将于 ' + l.unlock_at + ' 开启）' });
+    });
+
     // 1. 生成 JSON 完整备份
     var backupJson = {
       exportedAt: new Date().toISOString(),
       exportedBy: currentRole,
       memories: gal.entries || [],
       memoryPhotos: gal.photos || [],
-      perspectives: perspectives,
-      letters: box.letters || [],
+      perspectives: safePerspectives,
+      letters: safeLetters,
       letterPhotos: box.photos || []
     };
     zipEntries.push({
@@ -1666,18 +1777,29 @@
 
     // 2. 生成可读的 Markdown 纪念册
     var perspMap = {};
-    perspectives.forEach(function (p) {
+    rawPerspectives.forEach(function (p) {
       if (!perspMap[p.folder]) perspMap[p.folder] = {};
-      perspMap[p.folder][p.author] = p.body;
+      perspMap[p.folder][p.author] = p;
     });
 
     var md = ['# 大大布将军与小小二下士 · 我们的故事纪念册', '', '> 导出时间：' + new Date().toLocaleString('zh-CN'), '', '---', '', '## 一、 共同回忆时间线（共 ' + activeEntries.length + ' 段）', ''];
     activeEntries.forEach(function (e) {
-      md.push('### ' + (e.memory_date || e.folder) + ' · ' + e.title);
+      var placeSuffix = e.place_name ? ('（📍 ' + e.place_name + '）') : '';
+      md.push('### ' + (e.memory_date || e.folder) + ' · ' + e.title + placeSuffix);
       if (e.body) md.push('', e.body);
       var pm = perspMap[e.folder] || {};
-      if (pm['大大布']) md.push('', '- **大大布记得的**：' + pm['大大布']);
-      if (pm['小小二']) md.push('', '- **小小二记得的**：' + pm['小小二']);
+      ['大大布', '小小二'].forEach(function (author) {
+        var row = pm[author];
+        if (!row || !String(row.body || '').trim()) return;
+        if (isRowBlindLocked(row)) {
+          md.push('', '- **' + author + '记得的**：> 🎁 记忆盲盒封存中，写下你的视角后即可揭晓');
+        } else {
+          var stampNote = row.partner_stamp && STAMP_LABELS[row.partner_stamp]
+            ? (' _[' + STAMP_LABELS[row.partner_stamp] + ']_')
+            : '';
+          md.push('', '- **' + author + '记得的**：' + row.body + stampNote);
+        }
+      });
       md.push('');
     });
     md.push('---', '', '## 二、 我们的信箱（共 ' + activeLetters.length + ' 封）', '');
@@ -1804,6 +1926,7 @@
     openAuth: openAuth,
     load: load,
     save: save,
+    togglePerspectiveStamp: togglePerspectiveStamp,
     onPerspectiveChange: onPerspectiveChange,
     onGalleryChange: onGalleryChange,
     loadGallery: loadGallery,
