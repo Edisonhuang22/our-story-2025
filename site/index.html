@@ -181,14 +181,35 @@
           <p class="detail-text detail-main-story" id="detail-story-body"></p>
         </section>
 
-        <section class="perspective-block" id="big-perspective-block">
+        <section class="perspective-block is-note-big" id="big-perspective-block">
           <div class="perspective-head">
-            <p class="perspective-label" id="big-perspective-label">大大布记得的</p>
+            <div class="perspective-author-wrap">
+              <img class="perspective-avatar" src="img/gate/boy.webp" alt="" width="28" height="28" loading="lazy">
+              <p class="perspective-label" id="big-perspective-label">大大布记得的</p>
+            </div>
             <button class="perspective-edit-btn" id="big-perspective-edit" type="button" hidden>写下心声</button>
           </div>
           <p class="detail-text perspective-display" id="big-perspective-display"></p>
+          <div class="perspective-blind-mask" id="big-perspective-blind-mask" hidden>
+            <p class="perspective-blind-title">🎁 大大布已把这一天的记忆封存进盲盒</p>
+            <p class="perspective-blind-sub">不被对方的措辞带偏，先写下你记得的版本即可同步揭晓对比。</p>
+            <button class="small-btn perspective-unlock-btn" id="big-perspective-unlock" type="button">✍️ 写下我记得的，同步揭晓</button>
+          </div>
+          <div class="perspective-stamp-bar" id="big-perspective-stamp-bar" hidden>
+            <span class="perspective-stamp-badge" id="big-perspective-stamp-badge" hidden></span>
+            <div class="perspective-stamp-picker" id="big-perspective-stamp-picker" role="group" aria-label="给大大布的心声盖互动戳" hidden>
+              <button type="button" class="stamp-chip" data-stamp="same_here">✦ 我也记得</button>
+              <button type="button" class="stamp-chip" data-stamp="misremembered">🐾 记错细节啦</button>
+              <button type="button" class="stamp-chip" data-stamp="heart_flutter">💓 偷偷心动</button>
+              <button type="button" class="stamp-chip" data-stamp="hug">🫂 抱抱我们</button>
+            </div>
+          </div>
           <form class="perspective-form" id="big-perspective-form" hidden>
             <textarea id="big-perspective-text" rows="4" maxlength="2000" placeholder="那一天，你还记得什么？"></textarea>
+            <label class="perspective-blind-toggle" id="big-perspective-blind-wrap">
+              <input type="checkbox" id="big-perspective-blind">
+              <span>🎁 设为默契盲盒（等小小二也写下心声后再向她揭晓）</span>
+            </label>
             <div class="perspective-save">
               <button class="small-btn" type="submit">保存心声</button>
               <button class="small-btn gallery-draft-btn" id="big-perspective-cancel" type="button">取消</button>
@@ -197,14 +218,35 @@
           </form>
         </section>
 
-        <section class="perspective-block" id="little-perspective-block">
+        <section class="perspective-block is-note-little" id="little-perspective-block">
           <div class="perspective-head">
-            <p class="perspective-label" id="little-perspective-label">小小二记得的</p>
+            <div class="perspective-author-wrap">
+              <img class="perspective-avatar" src="img/gate/girl.webp" alt="" width="28" height="28" loading="lazy">
+              <p class="perspective-label" id="little-perspective-label">小小二记得的</p>
+            </div>
             <button class="perspective-edit-btn" id="little-perspective-edit" type="button" hidden>写下心声</button>
           </div>
           <p class="detail-text perspective-display" id="little-perspective-display"></p>
+          <div class="perspective-blind-mask" id="little-perspective-blind-mask" hidden>
+            <p class="perspective-blind-title">🎁 小小二已把这一天的记忆封存进盲盒</p>
+            <p class="perspective-blind-sub">不被对方的措辞带偏，先写下你记得的版本即可同步揭晓对比。</p>
+            <button class="small-btn perspective-unlock-btn" id="little-perspective-unlock" type="button">✍️ 写下我记得的，同步揭晓</button>
+          </div>
+          <div class="perspective-stamp-bar" id="little-perspective-stamp-bar" hidden>
+            <span class="perspective-stamp-badge" id="little-perspective-stamp-badge" hidden></span>
+            <div class="perspective-stamp-picker" id="little-perspective-stamp-picker" role="group" aria-label="给小小二的心声盖互动戳" hidden>
+              <button type="button" class="stamp-chip" data-stamp="same_here">✦ 我也记得</button>
+              <button type="button" class="stamp-chip" data-stamp="misremembered">🐾 记错细节啦</button>
+              <button type="button" class="stamp-chip" data-stamp="heart_flutter">💓 偷偷心动</button>
+              <button type="button" class="stamp-chip" data-stamp="hug">🫂 抱抱我们</button>
+            </div>
+          </div>
           <form class="perspective-form" id="little-perspective-form" hidden>
             <textarea id="little-perspective-text" rows="4" maxlength="2000" placeholder="那一天，你还记得什么？"></textarea>
+            <label class="perspective-blind-toggle" id="little-perspective-blind-wrap">
+              <input type="checkbox" id="little-perspective-blind">
+              <span>🎁 设为默契盲盒（等大大布也写下心声后再向他揭晓）</span>
+            </label>
             <div class="perspective-save">
               <button class="small-btn" type="submit">保存心声</button>
               <button class="small-btn gallery-draft-btn" id="little-perspective-cancel" type="button">取消</button>
@@ -242,6 +284,7 @@
       <label>日期 <input id="gallery-editor-date" type="date" required></label>
       <label>标题 <input id="gallery-editor-name" type="text" maxlength="80" required></label>
       <label><span id="gallery-editor-body-label">我记得的</span> <textarea id="gallery-editor-body" rows="5" maxlength="2000" placeholder="写下你记得的这一天"></textarea></label>
+      <label class="gallery-checkbox-row" id="gallery-editor-blind-row"><input id="gallery-editor-blind" type="checkbox" checked> <span id="gallery-editor-blind-label">🎁 将我的心声设为默契盲盒（等对方也写完后再揭晓对比）</span></label>
 
       <div class="gallery-existing-photos" id="gallery-existing-photos" hidden></div>
 

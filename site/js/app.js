@@ -212,10 +212,17 @@ function buildStoriesFromGallery(data) {
   });
 
   var perspectivesByFolder = {};
+  var perspectiveMetaByFolder = {};
   (data.perspectives || []).forEach(function (row) {
     if (!row || !row.folder || !row.author) return;
     if (!perspectivesByFolder[row.folder]) perspectivesByFolder[row.folder] = {};
+    if (!perspectiveMetaByFolder[row.folder]) perspectiveMetaByFolder[row.folder] = {};
     perspectivesByFolder[row.folder][row.author] = row.body || '';
+    perspectiveMetaByFolder[row.folder][row.author] = {
+      blindBox: Boolean(row.blind_box),
+      partnerStamp: row.partner_stamp || null,
+      updatedAt: row.updated_at || null
+    };
   });
 
   var role = window.storySync.getRole();
@@ -230,6 +237,10 @@ function buildStoriesFromGallery(data) {
         date: dateFormatted,
         text: role ? entry.body || '' : '',
         perspectives: role ? Object.assign({}, perspectivesByFolder[entry.folder] || {}) : {},
+        perspectiveMeta: role ? Object.assign({}, perspectiveMetaByFolder[entry.folder] || {}) : {},
+        placeName: role ? (entry.place_name || '') : '',
+        mapX: (role && typeof entry.map_x === 'number') ? entry.map_x : null,
+        mapY: (role && typeof entry.map_y === 'number') ? entry.map_y : null,
         author: entry.author || '大大布',
         memoryDate: entry.memory_date,
         updatedAt: entry.updated_at || null,
@@ -442,6 +453,48 @@ if (window.storySync && window.storySync.onAuthChange) {
   });
 })();
 
+/* ---------- 盲盒防剧透与卡片摘要公共助手 ---------- */
+function getEffectiveAuthorPerspective(story, author) {
+  if (!story || !story.event) return '';
+  var pMap = story.event.perspectives || {};
+  if (Object.prototype.hasOwnProperty.call(pMap, author)) {
+    return String(pMap[author] || '').trim();
+  }
+  var creator = story.event.author || '大大布';
+  if (creator === author && !Object.keys(pMap).length && String(story.event.text || '').trim()) {
+    return String(story.event.text || '').trim();
+  }
+  return '';
+}
+
+function isStoryPerspectiveBlindLocked(story, targetAuthor, viewerRole) {
+  if (!viewerRole || !story || !story.event || targetAuthor === viewerRole) return false;
+  var targetBody = getEffectiveAuthorPerspective(story, targetAuthor);
+  if (!targetBody) return false;
+  var metaMap = story.event.perspectiveMeta || {};
+  var targetMeta = metaMap[targetAuthor];
+  if (!targetMeta || !targetMeta.blindBox) return false;
+  var myBody = getEffectiveAuthorPerspective(story, viewerRole);
+  return !myBody;
+}
+window.isStoryPerspectiveBlindLocked = isStoryPerspectiveBlindLocked;
+
+function buildStoryCardExcerpt(story, viewerRole) {
+  if (!viewerRole) return '登录后查看回忆文字';
+  var partner = viewerRole === '大大布' ? '小小二' : '大大布';
+  var pMap = story.event.perspectives || {};
+  var myDirect = pMap[viewerRole];
+  if (myDirect && String(myDirect).trim()) return myDirect;
+  if (isStoryPerspectiveBlindLocked(story, partner, viewerRole)) {
+    return '🎁 ' + partner + '封存了一段记忆盲盒，点开写下你的视角即可揭晓';
+  }
+  var partnerDirect = pMap[partner];
+  if (partnerDirect && String(partnerDirect).trim()) return partnerDirect;
+  var firstPhoto = story.photos && story.photos[0];
+  return story.event.text || (firstPhoto && firstPhoto.caption) || '';
+}
+window.buildStoryCardExcerpt = buildStoryCardExcerpt;
+
 /* ---------- 时间轴、年份导航与搜索 ---------- */
 var viewsInitialized = false;
 function initMemoryViews(stories) {
@@ -475,14 +528,18 @@ function initMemoryViews(stories) {
     if (memoryVisit.month !== 'all' && monthOf(story) !== memoryVisit.month) return false;
     var q = (memoryVisit.query || '').trim().toLowerCase();
     if (!q) return true;
+    var viewer = window.storySync && window.storySync.getRole();
     var p = story.event.perspectives || {};
+    var safeBig = isStoryPerspectiveBlindLocked(story, '大大布', viewer) ? '' : (p['大大布'] || '');
+    var safeLittle = isStoryPerspectiveBlindLocked(story, '小小二', viewer) ? '' : (p['小小二'] || '');
     var haystack = [
       story.event.title || '',
       story.event.date || '',
       story.event.folder || '',
+      story.event.placeName || '',
       story.event.text || '',
-      p['大大布'] || '',
-      p['小小二'] || ''
+      safeBig,
+      safeLittle
     ].concat(story.photos.map(function (item) { return item.caption || ''; })).join(' ').toLowerCase();
     return haystack.indexOf(q) !== -1;
   }
@@ -515,10 +572,7 @@ function initMemoryViews(stories) {
     copy.appendChild(makeText('span', 'memory-card-date', story.event.date));
     copy.appendChild(makeText('strong', '', story.event.title));
     var currentRole = window.storySync.getRole();
-    var pMap = story.event.perspectives || {};
-    var cardExcerpt = currentRole
-      ? (pMap[currentRole] || pMap[story.event.author] || pMap['大大布'] || pMap['小小二'] || story.event.text || photo.caption || '')
-      : '登录后查看回忆文字';
+    var cardExcerpt = buildStoryCardExcerpt(story, currentRole);
     copy.appendChild(makeText('span', 'memory-card-excerpt', cardExcerpt));
     var meta = makeText('span', 'memory-card-meta', '');
     var videoCount = story.photos.filter(function (p) { return p.mediaType === 'video'; }).length;
@@ -1799,6 +1853,40 @@ function initMemoryModal(_stories) {
     '大大布': document.getElementById('big-perspective-cancel'),
     '小小二': document.getElementById('little-perspective-cancel')
   };
+  var perspectiveBlindMasks = {
+    '大大布': document.getElementById('big-perspective-blind-mask'),
+    '小小二': document.getElementById('little-perspective-blind-mask')
+  };
+  var perspectiveUnlockBtns = {
+    '大大布': document.getElementById('big-perspective-unlock'),
+    '小小二': document.getElementById('little-perspective-unlock')
+  };
+  var perspectiveBlindWraps = {
+    '大大布': document.getElementById('big-perspective-blind-wrap'),
+    '小小二': document.getElementById('little-perspective-blind-wrap')
+  };
+  var perspectiveBlindInputs = {
+    '大大布': document.getElementById('big-perspective-blind'),
+    '小小二': document.getElementById('little-perspective-blind')
+  };
+  var perspectiveStampBars = {
+    '大大布': document.getElementById('big-perspective-stamp-bar'),
+    '小小二': document.getElementById('little-perspective-stamp-bar')
+  };
+  var perspectiveStampBadges = {
+    '大大布': document.getElementById('big-perspective-stamp-badge'),
+    '小小二': document.getElementById('little-perspective-stamp-badge')
+  };
+  var perspectiveStampPickers = {
+    '大大布': document.getElementById('big-perspective-stamp-picker'),
+    '小小二': document.getElementById('little-perspective-stamp-picker')
+  };
+  var STAMP_LABELS = {
+    same_here: '✦ 我也记得这个！',
+    misremembered: '🐾 记错小细节啦',
+    heart_flutter: '💓 看到这句偷偷心动',
+    hug: '🫂 抱抱那天的我们'
+  };
   var editingPerspective = {
     '大大布': false,
     '小小二': false
@@ -1808,6 +1896,7 @@ function initMemoryModal(_stories) {
   var perspectiveLoginButton = document.getElementById('perspective-login-button');
   var editMemoryButton = document.getElementById('detail-edit-memory');
   var perspectiveRows = {};
+  var perspectiveMetaRows = {};
   var perspectiveLoadId = 0;
   var background = document.querySelectorAll('body > header, body > main, body > .egg-footer');
 
@@ -1849,6 +1938,21 @@ function initMemoryModal(_stories) {
     return '';
   }
 
+  function isModalAuthorBlindLocked(author, viewerRole) {
+    if (!viewerRole || author === viewerRole) return false;
+    var targetText = perspectiveBody(author);
+    if (!targetText) return false;
+    var meta = perspectiveMetaRows[author];
+    if (!meta || !meta.blindBox) return false;
+    return !Boolean(perspectiveBody(viewerRole));
+  }
+
+  function syncStoryPerspectivesBack(story) {
+    if (!story || !story.event) return;
+    story.event.perspectives = Object.assign({}, perspectiveRows);
+    story.event.perspectiveMeta = Object.assign({}, perspectiveMetaRows);
+  }
+
   function renderPerspectives() {
     var role = window.storySync && window.storySync.getRole();
     renderMainStory();
@@ -1860,14 +1964,53 @@ function initMemoryModal(_stories) {
       var body = perspectiveBody(author);
       var isSelf = role === author;
       var isEditing = isSelf && editingPerspective[author];
+      var isLocked = isModalAuthorBlindLocked(author, role);
+      var otherAuthor = author === '大大布' ? '小小二' : '大大布';
+      var meta = perspectiveMetaRows[author] || {};
 
-      perspectiveDisplays[author].hidden = isEditing;
-      perspectiveDisplays[author].textContent = body || (isSelf ? '还没有写下你的专属心声。' : '对方还没有写下这一段心声。');
-      perspectiveDisplays[author].classList.toggle('is-empty-hint', !body);
+      if (blockEl) blockEl.classList.toggle('is-blind-locked', isLocked);
+
+      if (isLocked) {
+        perspectiveDisplays[author].hidden = true;
+        perspectiveDisplays[author].textContent = '';
+        perspectiveDisplays[author].classList.remove('is-empty-hint');
+        if (perspectiveBlindMasks[author]) perspectiveBlindMasks[author].hidden = false;
+        if (perspectiveStampBars[author]) perspectiveStampBars[author].hidden = true;
+      } else {
+        if (perspectiveBlindMasks[author]) perspectiveBlindMasks[author].hidden = true;
+        perspectiveDisplays[author].hidden = isEditing;
+        perspectiveDisplays[author].textContent = body || (isSelf ? '还没有写下你的专属心声。' : '对方还没有写下这一段心声。');
+        perspectiveDisplays[author].classList.toggle('is-empty-hint', !body);
+
+        var stampBar = perspectiveStampBars[author];
+        var stampBadge = perspectiveStampBadges[author];
+        var stampPicker = perspectiveStampPickers[author];
+        if (stampBar && stampBadge && stampPicker) {
+          var stampVal = meta.partnerStamp && STAMP_LABELS[meta.partnerStamp] ? meta.partnerStamp : null;
+          if (!isEditing && Boolean(body)) {
+            stampBadge.hidden = !stampVal;
+            stampBadge.textContent = stampVal ? (otherAuthor + '盖戳 · ' + STAMP_LABELS[stampVal]) : '';
+            stampPicker.hidden = isSelf;
+            Array.prototype.forEach.call(stampPicker.querySelectorAll('.stamp-chip'), function (chip) {
+              var active = chip.dataset.stamp === stampVal;
+              chip.classList.toggle('is-active', active);
+              chip.setAttribute('aria-pressed', String(active));
+            });
+            stampBar.hidden = stampBadge.hidden && stampPicker.hidden;
+          } else {
+            stampBar.hidden = true;
+          }
+        }
+      }
 
       if (perspectiveEditBtns[author]) {
         perspectiveEditBtns[author].hidden = !isSelf || isEditing;
         perspectiveEditBtns[author].textContent = body ? '修改心声' : '＋ 写下心声';
+      }
+
+      if (perspectiveBlindWraps[author]) {
+        var partnerAlreadyWrote = Boolean(perspectiveBody(otherAuthor));
+        perspectiveBlindWraps[author].hidden = partnerAlreadyWrote;
       }
 
       perspectiveForms[author].hidden = !isEditing;
@@ -1880,9 +2023,11 @@ function initMemoryModal(_stories) {
 
   async function loadPerspectives() {
     if (!stories[currentStory]) return;
-    var folder = stories[currentStory].event.folder;
+    var curStory = stories[currentStory];
+    var folder = curStory.event.folder;
     var requestId = ++perspectiveLoadId;
-    perspectiveRows = {};
+    perspectiveRows = Object.assign({}, curStory.event.perspectives || {});
+    perspectiveMetaRows = Object.assign({}, curStory.event.perspectiveMeta || {});
     editingPerspective['大大布'] = false;
     editingPerspective['小小二'] = false;
     renderPerspectives();
@@ -1890,12 +2035,19 @@ function initMemoryModal(_stories) {
     try {
       var rows = await window.storySync.load(folder);
       if (requestId !== perspectiveLoadId || !stories[currentStory] || folder !== stories[currentStory].event.folder) return;
+      perspectiveRows = {};
+      perspectiveMetaRows = {};
       rows.forEach(function (row) {
-        if (row && row.author) perspectiveRows[row.author] = row.body || '';
+        if (row && row.author) {
+          perspectiveRows[row.author] = row.body || '';
+          perspectiveMetaRows[row.author] = {
+            blindBox: Boolean(row.blind_box),
+            partnerStamp: row.partner_stamp || null,
+            updatedAt: row.updated_at || null
+          };
+        }
       });
-      if (stories[currentStory] && stories[currentStory].event) {
-        stories[currentStory].event.perspectives = Object.assign({}, perspectiveRows);
-      }
+      syncStoryPerspectivesBack(stories[currentStory]);
       if (!Object.prototype.hasOwnProperty.call(perspectiveRows, '小小二') && window.storySync.getRole() === '小小二') {
         try {
           var legacyLittle = localStorage.getItem('story-perspective:' + folder);
@@ -1907,21 +2059,67 @@ function initMemoryModal(_stories) {
         } catch (e) {}
       }
       renderPerspectives();
+      window.dispatchEvent(new Event('story-gallery-text-change'));
     } catch (err) {
       var role = window.storySync.getRole();
       if (role) perspectiveStatuses[role].textContent = '心声读取暂不可用，请稍后刷新重试。';
     }
   }
 
+  function startEditingMyPerspective(author) {
+    if (!window.storySync || window.storySync.getRole() !== author) return;
+    var other = author === '大大布' ? '小小二' : '大大布';
+    var hadBody = Boolean(perspectiveBody(author));
+    var otherHasBody = Boolean(perspectiveBody(other));
+    editingPerspective[author] = true;
+    perspectiveTexts[author].value = perspectiveBody(author);
+    if (perspectiveBlindInputs[author]) {
+      perspectiveBlindInputs[author].checked = otherHasBody
+        ? false
+        : (hadBody ? Boolean(perspectiveMetaRows[author] && perspectiveMetaRows[author].blindBox) : true);
+    }
+    perspectiveStatuses[author].textContent = '';
+    renderPerspectives();
+    perspectiveTexts[author].focus();
+  }
+
   ['大大布', '小小二'].forEach(function (author) {
     if (perspectiveEditBtns[author]) {
       perspectiveEditBtns[author].addEventListener('click', function () {
-        if (!window.storySync || window.storySync.getRole() !== author) return;
-        editingPerspective[author] = true;
-        perspectiveTexts[author].value = perspectiveBody(author);
-        perspectiveStatuses[author].textContent = '';
-        renderPerspectives();
-        perspectiveTexts[author].focus();
+        startEditingMyPerspective(author);
+      });
+    }
+    if (perspectiveUnlockBtns[author]) {
+      perspectiveUnlockBtns[author].addEventListener('click', function () {
+        var myRole = window.storySync && window.storySync.getRole();
+        if (myRole && myRole !== author) {
+          startEditingMyPerspective(myRole);
+        }
+      });
+    }
+    if (perspectiveStampPickers[author]) {
+      perspectiveStampPickers[author].addEventListener('click', async function (e) {
+        var btn = e.target.closest('.stamp-chip');
+        if (!btn || !stories[currentStory]) return;
+        var myRole = window.storySync && window.storySync.getRole();
+        if (!myRole || myRole === author || typeof window.storySync.togglePerspectiveStamp !== 'function') return;
+        var folder = stories[currentStory].event.folder;
+        var currentStamp = (perspectiveMetaRows[author] && perspectiveMetaRows[author].partnerStamp) || null;
+        var nextStamp = currentStamp === btn.dataset.stamp ? null : btn.dataset.stamp;
+        btn.disabled = true;
+        try {
+          var saved = await window.storySync.togglePerspectiveStamp(folder, author, nextStamp);
+          if (!perspectiveMetaRows[author]) perspectiveMetaRows[author] = { blindBox: false, partnerStamp: null, updatedAt: null };
+          perspectiveMetaRows[author].partnerStamp = saved || null;
+          syncStoryPerspectivesBack(stories[currentStory]);
+          renderPerspectives();
+        } catch (err) {
+          if (perspectiveStatuses[myRole]) {
+            perspectiveStatuses[myRole].textContent = '盖戳失败：' + window.storySync.formatError(err);
+          }
+        } finally {
+          btn.disabled = false;
+        }
       });
     }
     if (perspectiveCancelBtns[author]) {
@@ -1944,11 +2142,20 @@ function initMemoryModal(_stories) {
       if (!body && hadExisting && !window.confirm('确定清空你在这段回忆下的心声吗？')) {
         return;
       }
+      var otherAuthor = author === '大大布' ? '小小二' : '大大布';
+      var partnerWasLocked = isModalAuthorBlindLocked(otherAuthor, author);
+      var wantBlindBox = Boolean(
+        body &&
+        perspectiveBlindWraps[author] &&
+        !perspectiveBlindWraps[author].hidden &&
+        perspectiveBlindInputs[author] &&
+        perspectiveBlindInputs[author].checked
+      );
       perspectiveStatuses[author].textContent = '正在同步…';
       try {
         var story = stories[currentStory];
         var clearingLegacy = Boolean(story && getLegacyAttributedAuthor(story) === author);
-        await window.storySync.save(folder, body);
+        await window.storySync.save(folder, body, { blindBox: wantBlindBox });
         if (clearingLegacy && typeof window.storySync.saveGalleryEntry === 'function') {
           var parts = folder.split('.');
           var fallbackDate = parts[0] + '-' + parts[1].padStart(2, '0') + '-' + parts[2].padStart(2, '0');
@@ -1958,20 +2165,39 @@ function initMemoryModal(_stories) {
             body: '',
             author: story.event.author || '大大布',
             memory_date: story.event.memoryDate || fallbackDate,
+            place_name: story.event.placeName || '',
+            map_x: story.event.mapX,
+            map_y: story.event.mapY,
             hidden: false,
             deleted_at: null
           });
           story.event.text = '';
         }
-        if (body) perspectiveRows[author] = body;
-        else delete perspectiveRows[author];
-        if (story && story.event) {
-          story.event.perspectives = Object.assign({}, perspectiveRows);
+        if (body) {
+          perspectiveRows[author] = body;
+          var prevMeta = perspectiveMetaRows[author] || {};
+          perspectiveMetaRows[author] = {
+            blindBox: wantBlindBox,
+            partnerStamp: prevMeta.partnerStamp || null,
+            updatedAt: new Date().toISOString()
+          };
+        } else {
+          delete perspectiveRows[author];
+          delete perspectiveMetaRows[author];
         }
+        syncStoryPerspectivesBack(story);
         try { localStorage.removeItem('story-perspective:' + folder); } catch (_) {}
         editingPerspective[author] = false;
         perspectiveStatuses[author].textContent = '';
         renderPerspectives();
+        if (partnerWasLocked && body) {
+          var partnerBlock = document.getElementById(otherAuthor === '大大布' ? 'big-perspective-block' : 'little-perspective-block');
+          if (partnerBlock) {
+            partnerBlock.classList.remove('is-unsealing');
+            void partnerBlock.offsetWidth;
+            partnerBlock.classList.add('is-unsealing');
+          }
+        }
         window.dispatchEvent(new Event('story-gallery-text-change'));
       } catch (err) {
         perspectiveStatuses[author].textContent = '同步失败：' + window.storySync.formatError(err);

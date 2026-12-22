@@ -21,6 +21,8 @@ window.initGalleryEditor = function (stories, gallery) {
   var nameInput = document.getElementById('gallery-editor-name');
   var bodyLabel = document.getElementById('gallery-editor-body-label');
   var bodyInput = document.getElementById('gallery-editor-body');
+  var blindRow = document.getElementById('gallery-editor-blind-row');
+  var blindInput = document.getElementById('gallery-editor-blind');
   var existingPhotosBox = document.getElementById('gallery-existing-photos');
   var filesInput = document.getElementById('gallery-editor-files');
   var keepOriginalInput = document.getElementById('gallery-keep-original');
@@ -847,6 +849,23 @@ window.initGalleryEditor = function (stories, gallery) {
     updateBodyFieldCopy(Boolean(story));
     originalBody = story ? getCurrentUserPerspective(story) : '';
     bodyInput.value = originalBody;
+    if (blindRow && blindInput) {
+      var curRole = sync.getRole();
+      var partnerRole = curRole === '大大布' ? '小小二' : '大大布';
+      var pMapForStory = story ? (story.event.perspectives || perspectivesForFolder(story.event.folder)) : {};
+      var partnerHasText = Boolean(pMapForStory && String(pMapForStory[partnerRole] || '').trim());
+      blindRow.hidden = partnerHasText;
+      if (partnerHasText) {
+        blindInput.checked = false;
+      } else if (story) {
+        var metaMap = story.event.perspectiveMeta || {};
+        blindInput.checked = originalBody
+          ? Boolean(metaMap[curRole] && metaMap[curRole].blindBox)
+          : true;
+      } else {
+        blindInput.checked = true;
+      }
+    }
 
     fileHint.textContent = story
       ? '支持多选 JPG / PNG / WebP / HEIC 照片（自动高清压缩）与 15 秒内 MP4 / WebM 短视频。'
@@ -1009,7 +1028,8 @@ window.initGalleryEditor = function (stories, gallery) {
 
       if ((!editingStory && myPerspectiveText) || (editingStory && perspectiveChanged)) {
         status.textContent = '正在保存' + myRole + '记得的内容…';
-        await sync.save(folder, myPerspectiveText);
+        var editorBlind = Boolean(myPerspectiveText && blindRow && !blindRow.hidden && blindInput && blindInput.checked);
+        await sync.save(folder, myPerspectiveText, { blindBox: editorBlind });
         savedPerspective = true;
       }
 
