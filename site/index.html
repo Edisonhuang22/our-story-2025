@@ -110,17 +110,20 @@
           <div class="orbit-focus" aria-hidden="true"></div>
         </div>
 
-        <div class="orbit-zoom-controls" aria-label="照片球缩放">
+        <div class="orbit-zoom-controls" aria-label="照片球漫游与缩放">
+          <button type="button" id="orbit-roam" class="orbit-roam-btn" aria-label="随机转到一段回忆" title="随机漫游到某一天">✦ 随手转一天</button>
+          <span class="orbit-ctrl-sep" aria-hidden="true"></span>
           <button type="button" id="orbit-zoom-out" aria-label="缩小照片球" title="缩小">−</button>
           <button type="button" id="orbit-zoom-reset" aria-label="重置照片球大小" title="重置大小">100%</button>
           <button type="button" id="orbit-zoom-in" aria-label="放大照片球" title="放大">＋</button>
         </div>
 
-        <div class="orbit-caption" aria-live="polite">
+        <button type="button" class="orbit-caption" id="orbit-caption-btn" aria-live="polite" disabled>
           <span id="orbit-date">正在整理回忆…</span>
           <strong id="orbit-title"></strong>
           <span id="orbit-count"></span>
-        </div>
+          <em class="orbit-open-cue" id="orbit-open-cue" aria-hidden="true" hidden>打开 ↗</em>
+        </button>
       </div>
     </div>
 
