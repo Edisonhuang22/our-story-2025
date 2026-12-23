@@ -1,9 +1,9 @@
 {
-    "versionCode":  5,
-    "versionName":  "1.2.0",
-    "apkUrl":  "https://edisonhuang22.github.io/our-story-2025/app/ourstory-latest.apk",
-    "sha256":  "0026aa6430c79f06016ca39ad742fe99a70336bc908cf7f4d9944f3d2bb5d5a3",
-    "sizeBytes":  284135,
-    "notes":  "支持菜单一键检查并覆盖安装软件更新；创建与编辑回忆的文字直接归属各自视角。",
-    "updatedAt":  "2026-12-17T04:44:43Z"
+  "versionCode": 6,
+  "versionName": "1.3.0",
+  "apkUrl": "https://edisonhuang22.github.io/our-story-2025/app/ourstory-latest.apk",
+  "sha256": "27902f06dc3d5ab524ab56393b9c3f121b36b551f0bf063378a98b00cd79e659",
+  "sizeBytes": 284135,
+  "notes": "新增 3D 照片球星座引力连线与「随手转一天」漫游；双人视角升级为双色手账便签，支持记忆盲盒共同揭晓与互动盖戳；新增「按足迹查看」中国地图第三视图与城市选点器。",
+  "updatedAt": "2026-12-23T03:56:11Z"
 }

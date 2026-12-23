@@ -1,6 +1,6 @@
 'use strict';
 
-var CACHE_NAME = 'our-story-shell-v4-6a8dc8af';
+var CACHE_NAME = 'our-story-shell-v4-034ba884';
 var SHELL_ASSETS = [
   './',
   './index.html',
