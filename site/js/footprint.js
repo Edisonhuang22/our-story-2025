@@ -638,10 +638,29 @@
     return pickerInstance;
   }
 
+  function clearFootprintView() {
+    var routesSvg = document.getElementById('footprint-routes-svg');
+    var pinsBox = document.getElementById('footprint-pins');
+    var cityList = document.getElementById('footprint-city-list');
+    var unlocatedBtn = document.getElementById('footprint-unlocated-btn');
+    if (routesSvg) routesSvg.replaceChildren();
+    if (pinsBox) pinsBox.replaceChildren();
+    if (cityList) cityList.replaceChildren();
+    if (unlocatedBtn) unlocatedBtn.hidden = true;
+    mapState.selectedKey = '';
+    mapState.zoom = 1;
+    mapState.panX = 0;
+    mapState.panY = 0;
+    applyMapTransform();
+  }
+
+  window.addEventListener('story-clear-sensitive-cache', clearFootprintView);
+
   window.storyFootprint = {
     cities: PRESET_CITIES,
     matchCity: matchCity,
     renderFootprintView: renderFootprintView,
+    clearFootprintView: clearFootprintView,
     createEditorLocationPicker: createEditorLocationPicker
   };
 })();

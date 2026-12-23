@@ -54,6 +54,7 @@ window.initGalleryEditor = function (stories, gallery) {
   var activeDraftId = null;
   var partiallyCreatedFolder = null;
   var originalBody = '';
+  var originalBlindBox = false;
   var queuedPhotos = [];
   var editablePhotos = [];
   var photosOrderDirty = false;
@@ -141,6 +142,7 @@ window.initGalleryEditor = function (stories, gallery) {
         mapX: typeof draft.mapX === 'number' ? draft.mapX : null,
         mapY: typeof draft.mapY === 'number' ? draft.mapY : null,
         body: draft.body || '',
+        blindBox: typeof draft.blindBox === 'boolean' ? draft.blindBox : undefined,
         photos: [],
         updatedAt: draft.updatedAt || Date.now()
       };
@@ -239,6 +241,20 @@ window.initGalleryEditor = function (stories, gallery) {
     (liveGallery.perspectives || []).forEach(function (row) {
       if (row && row.folder === folder && row.author) {
         map[row.author] = row.body || '';
+      }
+    });
+    return map;
+  }
+
+  function perspectiveMetaForFolder(folder) {
+    var map = {};
+    (liveGallery.perspectives || []).forEach(function (row) {
+      if (row && row.folder === folder && row.author) {
+        map[row.author] = {
+          blindBox: Boolean(row.blind_box),
+          partnerStamp: row.partner_stamp || null,
+          updatedAt: row.updated_at || null
+        };
       }
     });
     return map;
@@ -602,6 +618,7 @@ window.initGalleryEditor = function (stories, gallery) {
               title: entry.title,
               text: entry.body,
               perspectives: perspectivesForFolder(entry.folder),
+              perspectiveMeta: perspectiveMetaForFolder(entry.folder),
               author: entry.author,
               memoryDate: entry.memory_date,
               placeName: entry.place_name || '',
@@ -719,6 +736,7 @@ window.initGalleryEditor = function (stories, gallery) {
               title: matchedEntry.title,
               text: matchedEntry.body,
               perspectives: perspectivesForFolder(matchedEntry.folder),
+              perspectiveMeta: perspectiveMetaForFolder(matchedEntry.folder),
               author: matchedEntry.author,
               memoryDate: matchedEntry.memory_date,
               placeName: matchedEntry.place_name || '',
@@ -735,6 +753,9 @@ window.initGalleryEditor = function (stories, gallery) {
         editingUpdatedAt = matchedStory.event.updatedAt || null;
         conflictConfirmed = false;
         originalBody = getCurrentUserPerspective(matchedStory);
+        var draftRole = sync.getRole();
+        var draftMeta = matchedStory.event.perspectiveMeta || {};
+        originalBlindBox = Boolean(originalBody && draftMeta[draftRole] && draftMeta[draftRole].blindBox);
         title.textContent = '编辑回忆与管理照片';
         updateBodyFieldCopy(true);
         hiddenEntries.hidden = true;
@@ -752,6 +773,9 @@ window.initGalleryEditor = function (stories, gallery) {
       locationPicker.setValue(draft.placeName || '', draft.mapX, draft.mapY);
     }
     bodyInput.value = draft.body || '';
+    if (blindInput && typeof draft.blindBox === 'boolean' && (!blindRow || !blindRow.hidden)) {
+      blindInput.checked = draft.blindBox;
+    }
     clearQueuedPhotos();
     var restoredPhotos = Array.isArray(draft.photos) ? draft.photos : [];
     restoredPhotos.forEach(function (photo) {
@@ -871,19 +895,21 @@ window.initGalleryEditor = function (stories, gallery) {
     updateBodyFieldCopy(Boolean(story));
     originalBody = story ? getCurrentUserPerspective(story) : '';
     bodyInput.value = originalBody;
+    originalBlindBox = false;
     if (blindRow && blindInput) {
       var curRole = sync.getRole();
       var partnerRole = curRole === '大大布' ? '小小二' : '大大布';
       var pMapForStory = story ? (story.event.perspectives || perspectivesForFolder(story.event.folder)) : {};
-      var partnerHasText = Boolean(pMapForStory && String(pMapForStory[partnerRole] || '').trim());
+      var partnerHasText = (story && typeof window.getEffectiveAuthorPerspective === 'function')
+        ? Boolean(window.getEffectiveAuthorPerspective(story, partnerRole))
+        : Boolean(pMapForStory && String(pMapForStory[partnerRole] || '').trim());
       blindRow.hidden = partnerHasText;
       if (partnerHasText) {
         blindInput.checked = false;
       } else if (story) {
-        var metaMap = story.event.perspectiveMeta || {};
-        blindInput.checked = originalBody
-          ? Boolean(metaMap[curRole] && metaMap[curRole].blindBox)
-          : true;
+        var metaMap = story.event.perspectiveMeta || perspectiveMetaForFolder(story.event.folder);
+        originalBlindBox = originalBody ? Boolean(metaMap[curRole] && metaMap[curRole].blindBox) : false;
+        blindInput.checked = originalBody ? originalBlindBox : true;
       } else {
         blindInput.checked = true;
       }
@@ -948,6 +974,7 @@ window.initGalleryEditor = function (stories, gallery) {
           mapX: draftLoc.mapX,
           mapY: draftLoc.mapY,
           body: bodyInput.value,
+          blindBox: Boolean(blindRow && !blindRow.hidden && blindInput && blindInput.checked),
           photos: storedPhotos,
           updatedAt: Date.now()
         };
@@ -1062,9 +1089,10 @@ window.initGalleryEditor = function (stories, gallery) {
         conflictConfirmed = false;
       }
 
-      if ((!editingStory && myPerspectiveText) || (editingStory && perspectiveChanged)) {
+      var editorBlind = Boolean(myPerspectiveText && blindRow && !blindRow.hidden && blindInput && blindInput.checked);
+      var blindChanged = Boolean(editingStory && myPerspectiveText && blindRow && !blindRow.hidden && editorBlind !== originalBlindBox);
+      if ((!editingStory && myPerspectiveText) || (editingStory && (perspectiveChanged || blindChanged))) {
         status.textContent = '正在保存' + myRole + '记得的内容…';
-        var editorBlind = Boolean(myPerspectiveText && blindRow && !blindRow.hidden && blindInput && blindInput.checked);
         await sync.save(folder, myPerspectiveText, { blindBox: editorBlind });
         savedPerspective = true;
       }
