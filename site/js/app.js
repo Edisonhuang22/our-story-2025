@@ -150,7 +150,6 @@ var memoryLocked = document.getElementById('memory-locked');
 var galleryToolbar = document.getElementById('gallery-toolbar');
 var orbitPanel = document.getElementById('orbit-panel');
 var timelinePanel = document.getElementById('timeline-panel');
-var footprintPanel = document.getElementById('footprint-panel');
 var linkedMemory = new URLSearchParams(location.search).get('memory');
 
 function syncUrlMemoryParam(folder) {
@@ -282,14 +281,12 @@ function updateGalleryAuthState(role) {
     if (onThisDayBox) onThisDayBox.hidden = true;
     if (orbitPanel) orbitPanel.hidden = true;
     if (timelinePanel) timelinePanel.hidden = true;
-    if (footprintPanel) footprintPanel.hidden = true;
     if (window.closeMemoryModal) window.closeMemoryModal();
     var editorDialog = document.getElementById('gallery-editor');
     if (editorDialog && editorDialog.open) editorDialog.close();
   } else {
     if (orbitPanel) orbitPanel.hidden = memoryVisit.view !== 'orbit';
     if (timelinePanel) timelinePanel.hidden = memoryVisit.view !== 'timeline';
-    if (footprintPanel) footprintPanel.hidden = memoryVisit.view !== 'footprint';
   }
 }
 
@@ -417,9 +414,6 @@ if (window.storySync && window.storySync.onAuthChange) {
       stories = [];
       renderOrbit(stories);
       initMemoryViews(stories);
-      if (window.storyFootprint && typeof window.storyFootprint.clearFootprintView === 'function') {
-        window.storyFootprint.clearFootprintView();
-      }
       return;
     }
     await refreshGallery();
@@ -501,10 +495,8 @@ var viewsInitialized = false;
 function initMemoryViews(stories) {
   var orbitPanel = document.getElementById('orbit-panel');
   var timelinePanel = document.getElementById('timeline-panel');
-  var footprintPanel = document.getElementById('footprint-panel');
   var orbitButton = document.getElementById('view-orbit');
   var timelineButton = document.getElementById('view-timeline');
-  var footprintButton = document.getElementById('view-footprint');
   var monthSelect = document.getElementById('memory-month');
   var yearsContainer = document.getElementById('timeline-years');
   var searchInput = document.getElementById('memory-search');
@@ -682,16 +674,6 @@ function initMemoryViews(stories) {
     }
   }
 
-  function renderFootprint() {
-    if (window.storyFootprint && typeof window.storyFootprint.renderFootprintView === 'function') {
-      window.storyFootprint.renderFootprintView(stories, {
-        onOpenMemory: function (idx, sourceBtn) {
-          openMemory(idx, 0, sourceBtn);
-        }
-      });
-    }
-  }
-
   function updateSummary() {
     var shown = memoryVisit.view === 'timeline' ? stories.filter(matchesFilters) : stories;
     var count = shown.reduce(function (sum, story) { return sum + story.photos.length; }, 0);
@@ -700,16 +682,13 @@ function initMemoryViews(stories) {
 
   function setView(view) {
     var role = window.storySync && window.storySync.getRole();
-    var resolvedView = (view === 'timeline' || view === 'footprint') ? view : 'orbit';
+    var resolvedView = view === 'timeline' ? 'timeline' : 'orbit';
     memoryVisit.view = resolvedView;
     orbitPanel.hidden = !role || resolvedView !== 'orbit';
     timelinePanel.hidden = !role || resolvedView !== 'timeline';
-    if (footprintPanel) footprintPanel.hidden = !role || resolvedView !== 'footprint';
     orbitButton.setAttribute('aria-pressed', String(resolvedView === 'orbit'));
     timelineButton.setAttribute('aria-pressed', String(resolvedView === 'timeline'));
-    if (footprintButton) footprintButton.setAttribute('aria-pressed', String(resolvedView === 'footprint'));
     if (resolvedView === 'timeline') renderTimeline();
-    if (resolvedView === 'footprint') renderFootprint();
     updateSummary();
   }
 
@@ -717,7 +696,6 @@ function initMemoryViews(stories) {
     viewsInitialized = true;
     orbitButton.addEventListener('click', function () { setView('orbit'); });
     timelineButton.addEventListener('click', function () { setView('timeline'); });
-    if (footprintButton) footprintButton.addEventListener('click', function () { setView('footprint'); });
     monthSelect.addEventListener('change', function () {
       memoryVisit.month = monthSelect.value;
       renderTimeline();
@@ -732,7 +710,6 @@ function initMemoryViews(stories) {
     }
     window.addEventListener('story-gallery-text-change', function () {
       if (memoryVisit.view === 'timeline') renderTimeline();
-      if (memoryVisit.view === 'footprint') renderFootprint();
     });
   }
   setView(memoryVisit.view);
@@ -1829,7 +1806,6 @@ function initMemoryModal(_stories) {
   var photoCount = document.getElementById('detail-photo-count');
   var photoCaption = document.getElementById('detail-photo-caption');
   var date = document.getElementById('detail-date');
-  var detailPlace = document.getElementById('detail-place');
   var title = document.getElementById('detail-title');
   var mainStorySection = document.getElementById('detail-story-section');
   var mainStoryBody = document.getElementById('detail-story-body');
@@ -2606,11 +2582,6 @@ function initMemoryModal(_stories) {
     syncUrlMemoryParam(activeFolder);
     if (window.storyGalleryEditor) window.storyGalleryEditor.openStory(story);
     date.textContent = story.event.date;
-    if (detailPlace) {
-      var pName = (story.event.placeName || '').trim();
-      detailPlace.hidden = !pName;
-      detailPlace.textContent = pName ? ('📍 ' + pName) : '';
-    }
     title.textContent = story.event.title;
     Object.keys(perspectiveStatuses).forEach(function (author) { perspectiveStatuses[author].textContent = ''; });
     Object.keys(perspectiveTexts).forEach(function (author) { perspectiveTexts[author].value = ''; });

@@ -1,6 +1,6 @@
 'use strict';
 
-var CACHE_NAME = 'our-story-shell-v5-cd110d1e';
+var CACHE_NAME = 'our-story-shell-v6-e2ed4bdf';
 var SHELL_ASSETS = [
   './',
   './index.html',
@@ -13,7 +13,6 @@ var SHELL_ASSETS = [
   './js/gate.js',
   './js/vendor/supabase-2.118.0.min.js',
   './js/sync.js',
-  './js/footprint.js',
   './js/gallery-editor.js',
   './js/app.js',
   './js/mailbox.js',

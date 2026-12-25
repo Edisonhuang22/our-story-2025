@@ -16,7 +16,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💌</text></svg>">
   <link rel="preload" as="image" href="img/gate/girl.webp" type="image/webp">
   <link rel="preload" as="image" href="img/gate/boy.webp" type="image/webp">
-  <link rel="stylesheet" href="css/style.css?v=e20ed7d2">
+  <link rel="stylesheet" href="css/style.css?v=651f4916">
 </head>
 <body>
   <div id="gate" class="gate" role="dialog" aria-modal="true" aria-label="江西会合入口">
@@ -91,7 +91,6 @@
       <div class="view-switch" role="group" aria-label="回忆浏览方式">
         <button id="view-orbit" type="button" aria-pressed="true" aria-controls="orbit-panel">转转照片球</button>
         <button id="view-timeline" type="button" aria-pressed="false" aria-controls="timeline-panel">按时间查看</button>
-        <button id="view-footprint" type="button" aria-pressed="false" aria-controls="footprint-panel">按足迹查看</button>
       </div>
       <button id="gallery-add" class="small-btn gallery-add" type="button" hidden>添加回忆 ＋</button>
       <p id="gallery-summary" class="gallery-summary" aria-live="polite">正在整理回忆…</p>
@@ -139,34 +138,6 @@
       <div id="timeline-list" class="timeline-list"></div>
     </section>
 
-    <section class="footprint-panel" id="footprint-panel" aria-label="我们的足迹地图" hidden>
-      <div class="footprint-header">
-        <p class="footprint-summary" id="footprint-summary" aria-live="polite">正在点亮足迹地图…</p>
-        <button type="button" class="year-pill footprint-unlocated-btn" id="footprint-unlocated-btn" hidden></button>
-      </div>
-      <div class="footprint-layout">
-        <div class="footprint-viewport" id="footprint-viewport">
-          <div class="china-stage footprint-stage" id="footprint-stage">
-            <img class="china-map" src="img/gate/china-map.svg" alt="中国足迹底图" width="1000" height="850" draggable="false">
-            <svg class="footprint-routes-svg" id="footprint-routes-svg" viewBox="0 0 1000 850" aria-hidden="true"></svg>
-            <div class="footprint-pins" id="footprint-pins"></div>
-          </div>
-          <div class="orbit-zoom-controls footprint-zoom-controls" aria-label="足迹地图缩放">
-            <button type="button" id="footprint-zoom-out" aria-label="缩小地图" title="缩小">−</button>
-            <button type="button" id="footprint-zoom-reset" aria-label="重置地图缩放" title="重置">100%</button>
-            <button type="button" id="footprint-zoom-in" aria-label="放大地图" title="放大">＋</button>
-          </div>
-        </div>
-        <aside class="footprint-drawer" id="footprint-drawer" aria-live="polite">
-          <div class="footprint-drawer-head">
-            <h3 id="footprint-drawer-title">📍 我们的足迹</h3>
-            <p id="footprint-drawer-sub">点击地图上的城市光点，查看留在那里的故事</p>
-          </div>
-          <div class="footprint-city-list" id="footprint-city-list"></div>
-        </aside>
-      </div>
-    </section>
-
     <section class="memory-locked" id="memory-locked">
       <div class="locked-card">
         <span class="locked-icon" aria-hidden="true">🔒</span>
@@ -204,7 +175,6 @@
       <div class="detail-copy">
         <div class="detail-meta-row">
           <p class="detail-date" id="detail-date"></p>
-          <span class="detail-place-badge" id="detail-place" hidden></span>
         </div>
         <h3 id="detail-title"></h3>
 
@@ -315,24 +285,6 @@
     <form id="gallery-editor-form">
       <label>日期 <input id="gallery-editor-date" type="date" required></label>
       <label>标题 <input id="gallery-editor-name" type="text" maxlength="80" required></label>
-      <div class="gallery-place-field">
-        <div class="gallery-place-head">
-          <label for="gallery-editor-place">足迹地点（可选）</label>
-          <div class="gallery-place-actions">
-            <button type="button" class="gallery-mini-btn" id="gallery-place-clear" hidden>清除</button>
-            <button type="button" class="gallery-mini-btn" id="gallery-map-picker-toggle" aria-expanded="false">🗺️ 地图选点</button>
-          </div>
-        </div>
-        <input id="gallery-editor-place" type="text" maxlength="40" list="gallery-place-datalist" placeholder="如：江西 · 新余、南昌、厦门…">
-        <datalist id="gallery-place-datalist"></datalist>
-        <p class="gallery-editor-hint" id="gallery-place-status">选填：输入城市名自动定位，或展开小地图手点落位</p>
-        <div class="gallery-mini-map-box" id="gallery-mini-map-box" hidden>
-          <div class="china-stage gallery-mini-map-stage" id="gallery-mini-map-stage" title="点击地图任意位置标记足迹点">
-            <img class="china-map" src="img/gate/china-map.svg" alt="点击选择足迹位置" width="1000" height="850" draggable="false">
-            <span class="gallery-mini-map-pin" id="gallery-mini-map-pin" hidden aria-hidden="true">📍</span>
-          </div>
-        </div>
-      </div>
       <label><span id="gallery-editor-body-label">我记得的</span> <textarea id="gallery-editor-body" rows="5" maxlength="2000" placeholder="写下你记得的这一天"></textarea></label>
       <label class="gallery-checkbox-row" id="gallery-editor-blind-row"><input id="gallery-editor-blind" type="checkbox" checked> <span id="gallery-editor-blind-label">🎁 将我的心声设为默契盲盒（等对方也写完后再揭晓对比）</span></label>
 
@@ -365,9 +317,8 @@
   <script src="js/gate.js?v=53bd2e8e"></script>
   <script src="js/vendor/supabase-2.118.0.min.js?v=31c3a326"></script>
   <script src="js/sync.js?v=b4aa3c4c"></script>
-  <script src="js/footprint.js?v=cd110d1e"></script>
-  <script src="js/gallery-editor.js?v=d15d9055"></script>
-  <script src="js/app.js?v=9a4849b9"></script>
+  <script src="js/gallery-editor.js?v=f8e59989"></script>
+  <script src="js/app.js?v=e2ed4bdf"></script>
   <script src="js/pwa.js?v=02992e3f"></script>
 </body>
 </html>

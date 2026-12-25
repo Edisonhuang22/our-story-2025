@@ -42,9 +42,6 @@ window.initGalleryEditor = function (stories, gallery) {
   var removeMemoryButton = document.getElementById('detail-delete-memory');
   var purgeMemoryButton = document.getElementById('detail-purge-memory');
   var dangerGroup = document.getElementById('gallery-editor-danger-group');
-  var locationPicker = (window.storyFootprint && typeof window.storyFootprint.createEditorLocationPicker === 'function')
-    ? window.storyFootprint.createEditorLocationPicker()
-    : null;
 
   var activeStory = null;
   var activePhoto = null;
@@ -769,9 +766,6 @@ window.initGalleryEditor = function (stories, gallery) {
     partiallyCreatedFolder = null;
     if (draft.date) dateInput.value = draft.date;
     nameInput.value = draft.title || '';
-    if (locationPicker) {
-      locationPicker.setValue(draft.placeName || '', draft.mapX, draft.mapY);
-    }
     bodyInput.value = draft.body || '';
     if (blindInput && typeof draft.blindBox === 'boolean' && (!blindRow || !blindRow.hidden)) {
       blindInput.checked = draft.blindBox;
@@ -884,13 +878,6 @@ window.initGalleryEditor = function (stories, gallery) {
     dateInput.disabled = false;
     dateInput.value = story ? story.event.memoryDate || dateFromFolder(story.event.folder) : new Date().toLocaleDateString('sv-SE');
     nameInput.value = story ? story.event.title : '';
-    if (locationPicker) {
-      locationPicker.setValue(
-        story ? (story.event.placeName || '') : '',
-        story ? story.event.mapX : null,
-        story ? story.event.mapY : null
-      );
-    }
     bodyInput.closest('label').hidden = false;
     updateBodyFieldCopy(Boolean(story));
     originalBody = story ? getCurrentUserPerspective(story) : '';
@@ -964,15 +951,11 @@ window.initGalleryEditor = function (stories, gallery) {
         }
         var targetFolder = editingStory ? editingStory.event.folder : partiallyCreatedFolder;
         var draftId = activeDraftId || currentDraftId();
-        var draftLoc = locationPicker ? locationPicker.getValue() : { placeName: '', mapX: null, mapY: null };
         var draft = {
           id: draftId,
           editingFolder: targetFolder || null,
           date: dateInput.value,
           title: nameInput.value.trim(),
-          placeName: draftLoc.placeName,
-          mapX: draftLoc.mapX,
-          mapY: draftLoc.mapY,
           body: bodyInput.value,
           blindBox: Boolean(blindRow && !blindRow.hidden && blindInput && blindInput.checked),
           photos: storedPhotos,
@@ -1049,15 +1032,14 @@ window.initGalleryEditor = function (stories, gallery) {
     var nextEntryBody = editingStory
       ? ((hadLegacySelfBody && perspectiveChanged) ? '' : (editingStory.event.text || ''))
       : '';
-    var locValue = locationPicker ? locationPicker.getValue() : { placeName: '', mapX: null, mapY: null };
     var entry = {
       folder: folder,
       memory_date: dateInput.value,
       title: nameInput.value.trim(),
       body: nextEntryBody,
-      place_name: locValue.placeName,
-      map_x: locValue.mapX,
-      map_y: locValue.mapY,
+      place_name: editingStory ? (editingStory.event.placeName || '') : '',
+      map_x: editingStory ? editingStory.event.mapX : null,
+      map_y: editingStory ? editingStory.event.mapY : null,
       hidden: false,
       deleted_at: null,
       author: editingStory ? (editingStory.event.author || '大大布') : myRole
@@ -1070,15 +1052,9 @@ window.initGalleryEditor = function (stories, gallery) {
     var keepOrig = Boolean(keepOriginalInput && keepOriginalInput.checked);
     try {
       status.textContent = '正在保存回忆…';
-      var placeChanged = editingStory && (
-        entry.place_name !== (editingStory.event.placeName || '') ||
-        entry.map_x !== (typeof editingStory.event.mapX === 'number' ? editingStory.event.mapX : null) ||
-        entry.map_y !== (typeof editingStory.event.mapY === 'number' ? editingStory.event.mapY : null)
-      );
       var entryChanged = !editingStory || queueSnapshot.length ||
         entry.title !== editingStory.event.title ||
         entry.body !== (editingStory.event.text || '') ||
-        Boolean(placeChanged) ||
         entry.memory_date !== (editingStory.event.memoryDate || dateFromFolder(folder));
 
       if (entryChanged) {
